@@ -36,6 +36,7 @@ pub const Report = struct {
 /// 对 question 跑多步调查：每轮「hybridSearch → 从 top chunk 抽下一问」。
 pub fn investigate(
     db: *spoor.store.Database,
+    indexes: *spoor.store.Indexes,
     question: []const u8,
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -43,7 +44,7 @@ pub fn investigate(
 ) !Report {
     var stdout = std.Io.File.stdout().writerStreaming(io, &.{});
 
-    const judge_config: spoor.judge_mod.judge.Config = .{
+    const judge_config: spoor.judge_mod.Config = .{
         .endpoint = environ_map.get("SPOOR_JUDGE_URL") orelse "",
         .model = environ_map.get("SPOOR_JUDGE_MODEL") orelse "spoor-judge",
         .api_key = environ_map.get("SPOOR_JUDGE_KEY") orelse "",
@@ -78,7 +79,10 @@ pub fn investigate(
     while (round_idx < opts.max_rounds) : (round_idx += 1) {
         // --- 单轮检索编排（三臂 → RRF → judge rerank）下沉在 retrieve/hybrid ---
         const graph_seed: u64 = if (round_idx > 0) first_chunk_of(all_rounds.items[round_idx - 1].chunk_ids) else 0;
-        const hr = try spoor.retrieve.hybrid.hybridSearch(db, allocator, io, judge_config, .{
+        const hr = try spoor.retrieve.hybrid.hybridSearch(db, .{
+            .vector = indexes.vectorIndex(),
+            .graph = indexes.graphIndex(),
+        }, allocator, io, judge_config, .{
             .text = current_query,
             .graph_seed = graph_seed,
             .edge_type = "links",

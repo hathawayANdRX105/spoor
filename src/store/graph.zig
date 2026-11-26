@@ -1,8 +1,12 @@
 //! 图：邻接表 + 递归 CTE 多跳遍历。派生索引，可从 truth 重建。
 //! 所有 SQL 走 sqlite 动态 API（`?` 占位符 + 位置 tuple 绑定）。
+//!
+//! 本文件同时是 index.GraphIndex 的一个实现（SQLite 派生索引形态）。
+//! retrieve 层只应看到 index.GraphIndex，不直接引用本文件。
 
 const std = @import("std");
 const Database = @import("sqlite.zig").Database;
+const idx = @import("index.zig");
 
 /// 图节点。
 pub const Node = struct {
@@ -17,10 +21,53 @@ pub const Edge = struct {
     etype: []const u8,
 };
 
-/// 遍历结果：节点 id 及其距离起点的深度。
-pub const WalkNode = struct {
-    id: u64,
-    depth: u32,
+/// 遍历结果：节点 id 及其距离起点的深度。与 index.GraphHit 同形。
+pub const WalkNode = idx.GraphHit;
+
+/// 图索引实现句柄：包住一个已建 schema 的 SQLite 连接。
+pub const Impl = struct {
+    db: *Database,
+
+    /// 生成 index.GraphIndex 能力面（ctx = self）。
+    pub fn index(self: *Impl) idx.GraphIndex {
+        return .{
+            .ctx = self,
+            .insertNodeFn = insertNodeImpl,
+            .insertEdgeFn = insertEdgeImpl,
+            .neighborsFn = neighborsImpl,
+            .walkFn = walkImpl,
+        };
+    }
+
+    fn insertNodeImpl(ctx: *anyopaque, label: []const u8) idx.Error!u64 {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        return insertNode(self.db, label) catch |err| switch (err) {
+            error.OutOfMemory => idx.Error.OutOfMemory,
+            else => idx.Error.Backend,
+        };
+    }
+
+    fn insertEdgeImpl(ctx: *anyopaque, from_id: u64, to_id: u64, etype: []const u8) idx.Error!void {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        insertEdge(self.db, from_id, to_id, etype) catch return idx.Error.Backend;
+    }
+
+    fn neighborsImpl(ctx: *anyopaque, node_id: u64, etype: []const u8, allocator: std.mem.Allocator) idx.Error![]u64 {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        return neighbors(self.db, node_id, etype, allocator) catch |err| switch (err) {
+            error.OutOfMemory => idx.Error.OutOfMemory,
+            else => idx.Error.Backend,
+        };
+    }
+
+    fn walkImpl(ctx: *anyopaque, start_id: u64, max_depth: u32, etype: []const u8, allocator: std.mem.Allocator) idx.Error![]idx.GraphHit {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        if (max_depth == 0) return idx.Error.InvalidArgument;
+        return walk(self.db, start_id, max_depth, etype, allocator) catch |err| switch (err) {
+            error.OutOfMemory => idx.Error.OutOfMemory,
+            else => idx.Error.Backend,
+        };
+    }
 };
 
 /// 建立图 schema（幂等建表）。
@@ -61,7 +108,7 @@ pub fn walk(db: *Database, start_id: u64, max_depth: u32, etype: []const u8, all
 
 test "insert nodes/edges, neighbors, and recursive walk" {
     const allocator = std.testing.allocator;
-    var db = try @import("sqlite.zig").open(allocator, ":memory:");
+    var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
 
@@ -109,4 +156,34 @@ test "insert nodes/edges, neighbors, and recursive walk" {
     defer allocator.free(lone);
     try std.testing.expectEqual(1, lone.len);
     try std.testing.expect(lone[0].id == 9999 and lone[0].depth == 0);
+}
+
+test "Impl satisfies index.GraphIndex (insert + neighbors + walk via interface)" {
+    const allocator = std.testing.allocator;
+    var db = try @import("sqlite.zig").openMemory();
+    defer db.deinit();
+    try migrate(&db);
+
+    var impl = Impl{ .db = &db };
+    const gi = impl.index();
+
+    const a = try gi.insertNode("A");
+    const b = try gi.insertNode("B");
+    const c = try gi.insertNode("C");
+    try gi.insertEdge(a, b, "links");
+    try gi.insertEdge(b, c, "links");
+
+    // 接口层一跳邻居
+    const first = try gi.neighbors(a, "links", allocator);
+    defer allocator.free(first);
+    try std.testing.expectEqual(1, first.len);
+    try std.testing.expect(first[0] == b);
+
+    // 接口层多跳遍历
+    const walked = try gi.walk(a, 2, "links", allocator);
+    defer allocator.free(walked);
+    try std.testing.expectEqual(3, walked.len);
+
+    // 接口层参数校验
+    try std.testing.expectError(idx.Error.InvalidArgument, gi.walk(a, 0, "links", allocator));
 }

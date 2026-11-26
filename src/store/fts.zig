@@ -79,7 +79,7 @@ pub fn searchKeyword(db: *Database, keyword: []const u8, allocator: std.mem.Allo
 
 test "fts5 bm25 search over chunks" {
     const allocator = std.testing.allocator;
-    var db = try @import("sqlite.zig").open(allocator, ":memory:");
+    var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try @import("truth.zig").migrate(&db);
     try migrate(&db);
@@ -117,7 +117,7 @@ test "fts5 bm25 search over chunks" {
 
 test "fts5 trigram chinese substring" {
     const allocator = std.testing.allocator;
-    var db = try @import("spoor").store.sqlite.open(allocator, ":memory:");
+    var db = try @import("spoor").store.sqlite.openMemory();
     defer db.deinit();
     try @import("spoor").store.truth.migrate(&db);
     try migrate(&db);

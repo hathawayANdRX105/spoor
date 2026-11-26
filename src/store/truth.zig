@@ -66,7 +66,7 @@ pub fn selectChunksByDocument(db: *Database, document_id: u64, allocator: std.me
 
 test "insert and select document/chunk/fact" {
     const allocator = std.testing.allocator;
-    var db = try @import("sqlite.zig").open(allocator, ":memory:");
+    var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
 

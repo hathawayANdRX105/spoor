@@ -1,5 +1,8 @@
 //! 混合检索：单轮编排「三臂 → RRF 融合 → judge rerank」。
 //! harness 的多步循环只负责轮次控制，单轮内的检索编排下沉到这里。
+//!
+//! 两个派生索引臂（vector / graph）经 store/index.zig 能力面注入，
+//! 本文件不关心后端实现。
 
 const std = @import("std");
 const spoor = @import("spoor");
@@ -28,12 +31,19 @@ pub const Result = struct {
     judge_used: bool,
 };
 
+/// 注入的检索索引（能力面）。
+pub const Indexes = struct {
+    vector: spoor.store.index.VectorIndex,
+    graph: spoor.store.index.GraphIndex,
+};
+
 /// 单轮混合检索：lexical + vector + graph 三臂 → RRF → judge rerank。
 pub fn hybridSearch(
     db: *spoor.store.Database,
+    indexes: Indexes,
     allocator: std.mem.Allocator,
     io: std.Io,
-    judge_config: spoor.judge_mod.judge.Config,
+    judge_config: spoor.judge_mod.Config,
     query: Query,
     top_k: usize,
 ) !Result {
@@ -43,14 +53,14 @@ pub fn hybridSearch(
 
     // --- 向量臂（可选）---
     const vector_ids = if (query.query_embedding) |emb|
-        try spoor.retrieve.arms.vector.search(db, emb, top_k, allocator)
+        try spoor.retrieve.arms.vector.search(indexes.vector, emb, top_k, allocator)
     else
         try allocator.alloc(u64, 0);
     defer allocator.free(vector_ids);
 
     // --- 图臂（可选，从 seed 扩展）---
     const graph_ids = if (query.graph_seed != 0)
-        try spoor.retrieve.arms.graph.search(db, query.graph_seed, query.edge_type, query.graph_depth, allocator)
+        try spoor.retrieve.arms.graph.search(indexes.graph, query.graph_seed, query.edge_type, query.graph_depth, allocator)
     else
         try allocator.alloc(u64, 0);
     defer allocator.free(graph_ids);
@@ -68,12 +78,12 @@ pub fn hybridSearch(
     }
 
     // --- judge rerank ---
-    const judge_on = spoor.judge_mod.judge.isEnabled(judge_config);
+    const judge_on = spoor.judge_mod.isEnabled(judge_config);
     if (!judge_on) {
         return .{ .chunk_ids = fused_final, .judge_degraded = false, .judge_used = false };
     }
 
-    var candidates = try allocator.alloc(spoor.judge_mod.judge.Candidate, fused_final.len);
+    var candidates = try allocator.alloc(spoor.judge_mod.Candidate, fused_final.len);
     defer allocator.free(candidates);
     var owned_ids: std.ArrayList([]u8) = .empty;
     defer {
@@ -98,7 +108,7 @@ pub fn hybridSearch(
         defer allocator.free(text_buf);
     }
 
-    const hits = spoor.judge_mod.judge.rerank(allocator, io, judge_config, query.text, candidates) catch {
+    const hits = spoor.judge_mod.rerank(allocator, io, judge_config, query.text, candidates) catch {
         return .{ .chunk_ids = fused_final, .judge_degraded = true, .judge_used = false };
     };
     defer {
@@ -106,7 +116,7 @@ pub fn hybridSearch(
         allocator.free(hits);
     }
 
-    if (spoor.judge_mod.judge.isNearZeroMiss(hits)) {
+    if (spoor.judge_mod.isNearZeroMiss(hits)) {
         // 整列 near-zero → 视为 miss：清空结果
         allocator.free(fused_final);
         return .{ .chunk_ids = &.{}, .judge_degraded = false, .judge_used = true };
@@ -146,7 +156,7 @@ pub fn hybridSearch(
 
 test "hybridSearch lexical arm with no judge" {
     const allocator = std.testing.allocator;
-    var db = try @import("spoor").store.sqlite.open(allocator, ":memory:");
+    var db = try @import("spoor").store.sqlite.openMemory();
     defer db.deinit();
     try @import("spoor").store.truth.migrate(&db);
     try @import("spoor").store.fts.migrate(&db);
@@ -154,7 +164,11 @@ test "hybridSearch lexical arm with no judge" {
     _ = try @import("spoor").store.truth.insertChunk(&db, doc, "transformer architecture");
     _ = try @import("spoor").store.truth.insertChunk(&db, doc, "log structured merge trees");
 
-    const r = try hybridSearch(&db, allocator, undefined_io, .{}, .{ .text = "transformer" }, 5);
+    var idxs = @import("spoor").store.Indexes.init(&db);
+    const r = try hybridSearch(&db, .{
+        .vector = idxs.vectorIndex(),
+        .graph = idxs.graphIndex(),
+    }, allocator, undefined_io, .{}, .{ .text = "transformer" }, 5);
     defer allocator.free(r.chunk_ids);
     try std.testing.expect(r.chunk_ids.len >= 1);
     try std.testing.expect(!r.judge_degraded);

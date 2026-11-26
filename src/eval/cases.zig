@@ -72,7 +72,7 @@ pub fn runAll(allocator: std.mem.Allocator) ![]Outcome {
 }
 
 fn runCase(allocator: std.mem.Allocator, case: Case) !Outcome {
-    var db = try spoor.store.sqlite.open(allocator, ":memory:");
+    var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();
     try spoor.store.truth.migrate(&db);
     try spoor.store.fts.migrate(&db);
@@ -82,7 +82,11 @@ fn runCase(allocator: std.mem.Allocator, case: Case) !Outcome {
         _ = try spoor.store.truth.insertChunk(&db, doc, text);
     }
 
-    const r = try spoor.retrieve.hybrid.hybridSearch(&db, allocator, dummy_io, .{}, .{
+    var idxs = spoor.store.Indexes.init(&db);
+    const r = try spoor.retrieve.hybrid.hybridSearch(&db, .{
+        .vector = idxs.vectorIndex(),
+        .graph = idxs.graphIndex(),
+    }, allocator, dummy_io, .{}, .{
         .text = case.query,
     }, 10);
     defer allocator.free(r.chunk_ids);

@@ -1,12 +1,43 @@
 //! 向量检索（原型：flat cosine 暴力扫描，无 ANN）。派生索引，从 truth 重建。
+//!
+//! 本文件同时是 index.VectorIndex 的一个实现（SQLite 派生索引形态）。
+//! retrieve 层只应看到 index.VectorIndex，不直接引用本文件。
 
 const std = @import("std");
 const Database = @import("sqlite.zig").Database;
+const idx = @import("index.zig");
 
-/// 相似度结果。
-pub const Scored = struct {
-    chunk_id: u64,
-    score: f32,
+/// 相似度结果。与 idx.VectorHit 同形，保留原名供本仓内部使用。
+pub const Scored = idx.VectorHit;
+
+/// 向量索引实现句柄：包住一个已建 schema 的 SQLite 连接。
+/// 生命周期：调用方持有（栈上即可），接口内的 ctx 指向它。
+pub const Impl = struct {
+    db: *Database,
+
+    /// 生成 index.VectorIndex 能力面（ctx = self）。
+    pub fn index(self: *Impl) idx.VectorIndex {
+        return .{
+            .ctx = self,
+            .insertFn = insertImpl,
+            .searchFn = searchImpl,
+        };
+    }
+
+    fn insertImpl(ctx: *anyopaque, chunk_id: u64, embedding: []const f32) idx.Error!void {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        insertVector(self.db, chunk_id, embedding) catch return idx.Error.Backend;
+    }
+
+    fn searchImpl(ctx: *anyopaque, query: []align(1) const f32, k: usize, allocator: std.mem.Allocator) idx.Error![]idx.VectorHit {
+        const self: *Impl = @ptrCast(@alignCast(ctx));
+        if (query.len == 0) return idx.Error.InvalidArgument;
+        if (k == 0) return idx.Error.InvalidArgument;
+        return search(self.db, query, k, allocator) catch |err| switch (err) {
+            error.OutOfMemory => idx.Error.OutOfMemory,
+            else => idx.Error.Backend,
+        };
+    }
 };
 
 /// 建立向量 schema（幂等）。
@@ -64,7 +95,7 @@ pub fn cosineSimilarity(a: []align(1) const f32, b: []align(1) const f32) f32 {
 
 test "flat cosine search" {
     const allocator = std.testing.allocator;
-    var db = try @import("sqlite.zig").open(allocator, ":memory:");
+    var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
 
@@ -77,4 +108,27 @@ test "flat cosine search" {
     try std.testing.expectEqual(2, top.len);
     try std.testing.expect(top[0].chunk_id == 1);
     try std.testing.expect(top[0].score > top[1].score);
+}
+
+test "Impl satisfies index.VectorIndex (insert + search via interface)" {
+    const allocator = std.testing.allocator;
+    var db = try @import("sqlite.zig").openMemory();
+    defer db.deinit();
+    try migrate(&db);
+
+    var impl = Impl{ .db = &db };
+    const vi = impl.index();
+
+    try vi.insert(10, &[_]f32{ 1, 0, 0 });
+    try vi.insert(20, &[_]f32{ 0, 1, 0 });
+    // 覆盖写入（幂等）
+    try vi.insert(10, &[_]f32{ 0.6, 0.8, 0 });
+
+    const hits = try vi.search(&[_]f32{ 1, 0, 0 }, 5, allocator);
+    defer allocator.free(hits);
+    try std.testing.expect(hits.len == 2);
+    try std.testing.expect(hits[0].chunk_id == 10);
+
+    // 接口层参数校验
+    try std.testing.expectError(idx.Error.InvalidArgument, vi.search(&[_]f32{ 1, 0 }, 0, allocator));
 }

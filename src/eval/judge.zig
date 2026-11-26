@@ -9,13 +9,13 @@ const spoor = @import("spoor");
 pub fn judgeRelevance(
     allocator: std.mem.Allocator,
     io: std.Io,
-    judge_config: spoor.judge_mod.judge.Config,
+    judge_config: spoor.judge_mod.Config,
     query: []const u8,
     chunk_ids: []const u64,
-) ![]spoor.judge_mod.judge.Hit {
-    if (!spoor.judge_mod.judge.isEnabled(judge_config)) return &.{};
+) ![]spoor.judge_mod.Hit {
+    if (!spoor.judge_mod.isEnabled(judge_config)) return &.{};
 
-    var candidates = try allocator.alloc(spoor.judge_mod.judge.Candidate, chunk_ids.len);
+    var candidates = try allocator.alloc(spoor.judge_mod.Candidate, chunk_ids.len);
     defer allocator.free(candidates);
     var owned: std.ArrayList([]u8) = .empty;
     defer {
@@ -30,7 +30,7 @@ pub fn judgeRelevance(
         try owned.append(allocator, oid);
         candidates[i] = .{ .id = oid, .text = "" };
     }
-    return try spoor.judge_mod.judge.rerank(allocator, io, judge_config, query, candidates);
+    return try spoor.judge_mod.rerank(allocator, io, judge_config, query, candidates);
 }
 
 test "judge relevance disabled returns empty" {

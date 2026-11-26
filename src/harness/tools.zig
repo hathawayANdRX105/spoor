@@ -7,6 +7,8 @@ const spoor = @import("spoor");
 /// 工具调用上下文。
 pub const Ctx = struct {
     db: *spoor.store.Database,
+    /// 派生索引能力面（生命周期须长于本 Ctx 的使用期）。
+    indexes: *spoor.store.Indexes,
     allocator: std.mem.Allocator,
     io: std.Io,
     environ_map: *const std.process.Environ.Map,
@@ -52,7 +54,10 @@ pub const default_tools = [_]Tool{
 };
 
 fn recallTool(ctx: Ctx, query: []const u8) !CallResult {
-    const r = try spoor.retrieve.hybrid.hybridSearch(ctx.db, ctx.allocator, ctx.io, .{}, .{
+    const r = try spoor.retrieve.hybrid.hybridSearch(ctx.db, .{
+        .vector = ctx.indexes.vectorIndex(),
+        .graph = ctx.indexes.graphIndex(),
+    }, ctx.allocator, ctx.io, .{}, .{
         .text = query,
     }, 5);
     defer ctx.allocator.free(r.chunk_ids);
@@ -94,19 +99,20 @@ fn websearchTool(ctx: Ctx, query: []const u8) !CallResult {
 
 test "toolset find and call recall" {
     const allocator = std.testing.allocator;
-    var db = try spoor.store.sqlite.open(allocator, ":memory:");
+    var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();
     try spoor.store.truth.migrate(&db);
     try spoor.store.fts.migrate(&db);
     const doc = try spoor.store.truth.insertDocument(&db, "d1");
     _ = try spoor.store.truth.insertChunk(&db, doc, "the transformer architecture");
+    var idxs = spoor.store.Indexes.init(&db);
 
     const ts = Toolset{ .tools = &default_tools };
     const found = ts.find("recall");
     try std.testing.expect(found != null);
     try std.testing.expect(ts.find("nope") == null);
 
-    const ctx: Ctx = .{ .db = &db, .allocator = allocator, .io = undefined, .environ_map = undefined };
+    const ctx: Ctx = .{ .db = &db, .indexes = &idxs, .allocator = allocator, .io = undefined, .environ_map = undefined };
     const res = try ts.call(ctx, "recall", "transformer");
     defer allocator.free(res.text);
     try std.testing.expect(std.mem.indexOf(u8, res.text, "transformer") != null);
@@ -114,10 +120,11 @@ test "toolset find and call recall" {
 
 test "toolset call unknown returns ToolNotFound" {
     const allocator = std.testing.allocator;
-    var db = try spoor.store.sqlite.open(allocator, ":memory:");
+    var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();
+    var idxs = spoor.store.Indexes.init(&db);
     const ts = Toolset{ .tools = &default_tools };
-    const ctx: Ctx = .{ .db = &db, .allocator = allocator, .io = undefined, .environ_map = undefined };
+    const ctx: Ctx = .{ .db = &db, .indexes = &idxs, .allocator = allocator, .io = undefined, .environ_map = undefined };
     const res = ts.call(ctx, "nope", "q");
     try std.testing.expectError(error.ToolNotFound, res);
 }

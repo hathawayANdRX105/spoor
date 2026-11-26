@@ -31,7 +31,7 @@ pub fn range(db: *Database, from_ts: i64, to_ts: i64, allocator: std.mem.Allocat
 
 test "append and range query" {
     const allocator = std.testing.allocator;
-    var db = try @import("sqlite.zig").open(allocator, ":memory:");
+    var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
 

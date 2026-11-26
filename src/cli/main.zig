@@ -40,7 +40,8 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const report = try spoor.harness.agent.investigate(&db, question, allocator, init.io, init.environ_map);
+    var idxs = spoor.store.Indexes.init(&db);
+    const report = try spoor.harness.agent.investigate(&db, &idxs, question, allocator, init.io, init.environ_map);
     defer {
         for (report.rounds) |*r| {
             allocator.free(r.query);
