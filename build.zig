@@ -68,4 +68,10 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
+
+    // CI 矩阵用：库测试与 CLI 黄金测试分两个 job 并行，缩短墙钟时间。
+    const test_lib_step = b.step("test-lib", "Run library tests");
+    test_lib_step.dependOn(&run_mod_tests.step);
+    const test_exe_step = b.step("test-exe", "Run CLI golden tests");
+    test_exe_step.dependOn(&run_exe_tests.step);
 }

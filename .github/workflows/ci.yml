@@ -5,9 +5,23 @@ on:
   push:
   pull_request:
 
+# 同一分支的新推送取消尚未完成的旧 run。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [lib, exe]
+    env:
+      # 固定缓存目录，避免 Zig 在不同 runner 路径下复用失败。
+      ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
@@ -18,7 +32,7 @@ jobs:
         with:
           path: |
             .zig-cache
-            ~/.cache/zig
+            .zig-global-cache
           key: ${{ runner.os }}-zig-0.17.1-${{ hashFiles('build.zig', 'build.zig.zon', 'src/**/*.zig', 'vendor/*.c', 'vendor/*.h') }}
           restore-keys: |
             ${{ runner.os }}-zig-0.17.1-
@@ -41,6 +55,6 @@ jobs:
       - name: 确认 Zig 版本
         run: zig version
 
-      - name: 构建并运行全部测试
-        # CLI golden 测试会启动 zig-out/bin/spoor，test 步骤已依赖安装。
-        run: zig build test --summary all
+      - name: 构建并运行测试
+        # CLI golden 测试会启动 zig-out/bin/spoor，test-exe 已依赖安装。
+        run: zig build test-${{ matrix.suite }} --summary all
