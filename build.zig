@@ -8,6 +8,25 @@ pub fn build(b: *std.Build) void {
     });
     const optimize = b.standardOptimizeOption(.{});
 
+    // SQLite C 只编译一次，作为静态库供模块、测试和 exe 复用。
+    const sqlite_lib = b.addLibrary(.{
+        .name = "spoor_sqlite",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    sqlite_lib.root_module.addIncludePath(b.path("vendor"));
+    sqlite_lib.root_module.addCSourceFile(.{
+        .file = b.path("vendor/sqlite3.c"),
+        .flags = &.{ "-std=c99", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_DQS=0" },
+    });
+    sqlite_lib.root_module.addCSourceFile(.{
+        .file = b.path("vendor/workaround.c"),
+        .flags = &.{"-std=c99"},
+    });
+
     // 库模块 "spoor"（self-import 供库内部文件用 @import("spoor") 引用根模块）。
     const mod = b.addModule("spoor", .{
         .root_source_file = b.path("src/root.zig"),
@@ -15,17 +34,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     mod.addImport("spoor", mod);
-
-    // SQLite amalgamation（自带 vendor，编译宏可控，含 FTS5）。
-    mod.addIncludePath(b.path("vendor"));
-    mod.addCSourceFile(.{
-        .file = b.path("vendor/sqlite3.c"),
-        .flags = &.{ "-std=c99", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_DQS=0" },
-    });
-    mod.addCSourceFile(.{
-        .file = b.path("vendor/workaround.c"),
-        .flags = &.{"-std=c99"},
-    });
+    mod.linkLibrary(sqlite_lib);
     mod.link_libc = true;
 
     // CLI 可执行文件。
