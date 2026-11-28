@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project uses [Semantic Versioning](https://semver.org/). During `0.x`,
 incompatible changes may occur and are recorded under `Breaking Changes`.
 
-## [0.1.0] - 2026-11-28
+## [0.8.1] - 2026-11-28
+
+Initial version is computed from full commit history: 8 `feat` + 1 `fix` + 0 `perf`.
 
 ### Added
 

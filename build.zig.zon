@@ -1,6 +1,6 @@
 .{
     .name = .spoor,
-    .version = "0.1.0",
+    .version = "0.8.1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xc8a26fb8492b4aa,
     .dependencies = .{},

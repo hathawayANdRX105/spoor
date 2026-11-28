@@ -10,7 +10,7 @@
 //! 派生索引（vector / graph）经 store/index.zig 能力面暴露给 retrieve，
 //! 上层不依赖具体实现——换 ANN / 图库只改 store/ 内的注入点。
 
-pub const version = "0.1.0";
+pub const version = "0.8.1";
 
 pub const store = @import("store/store.zig");
 pub const retrieve = @import("retrieve/retrieve.zig");
