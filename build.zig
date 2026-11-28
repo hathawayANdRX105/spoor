@@ -53,6 +53,8 @@ pub fn build(b: *std.Build) void {
 
     const exe_tests = b.addTest(.{ .root_module = exe.root_module });
     const run_exe_tests = b.addRunArtifact(exe_tests);
+    // CLI 黄金测试会启动真实二进制，先确保它已安装到 zig-out/bin。
+    run_exe_tests.step.dependOn(b.getInstallStep());
 
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);

@@ -5,7 +5,7 @@
 const std = @import("std");
 
 // ---------------------------------------------------------------------------
-// C API（extern 声明，sqlite3.c 由 build.zig 编译链接）
+// C 接口（extern 声明，sqlite3.c 由 build.zig 编译链接）
 // ---------------------------------------------------------------------------
 
 const c = struct {
@@ -37,6 +37,7 @@ const c = struct {
     pub extern fn sqlite3_bind_double(stmt: *sqlite3_stmt, idx: c_int, value: f64) c_int;
     pub extern fn sqlite3_bind_null(stmt: *sqlite3_stmt, idx: c_int) c_int;
     pub extern fn sqlite3_bind_text(stmt: *sqlite3_stmt, idx: c_int, value: [*]const u8, n: c_int, destructor: ?*const fn (?*anyopaque) callconv(.c) void) c_int;
+    pub extern fn sqlite3_bind_blob(stmt: *sqlite3_stmt, idx: c_int, value: ?*const anyopaque, n: c_int, destructor: ?*const fn (?*anyopaque) callconv(.c) void) c_int;
     pub extern fn sqlite3_column_count(stmt: *sqlite3_stmt) c_int;
     pub extern fn sqlite3_column_type(stmt: *sqlite3_stmt, col: c_int) c_int;
     pub extern fn sqlite3_column_int64(stmt: *sqlite3_stmt, col: c_int) i64;
@@ -50,7 +51,7 @@ const c = struct {
 // 错误
 // ---------------------------------------------------------------------------
 
-pub const Error = error{ SqliteError, OutOfMemory };
+pub const Error = error{ SqliteError, OutOfMemory, ValueOutOfRange };
 
 fn lastError(db: *c.sqlite3) Error {
     const msg = c.sqlite3_errmsg(db);
@@ -63,7 +64,7 @@ fn check(db: *c.sqlite3, rc: c_int) Error!void {
 }
 
 // ---------------------------------------------------------------------------
-// Db
+// 数据库句柄
 // ---------------------------------------------------------------------------
 
 pub const Db = struct {
@@ -109,6 +110,10 @@ pub const Db = struct {
         return c.sqlite3_last_insert_rowid(self.handle);
     }
 
+    pub fn getChanges(self: *Db) c_int {
+        return c.sqlite3_changes(self.handle);
+    }
+
     /// 动态 SQL 执行（? 占位符 + 位置 tuple 绑定）。
     pub fn execDynamic(self: *Db, sql: []const u8, options: anytype, values: anytype) Error!void {
         _ = options;
@@ -146,7 +151,7 @@ pub const Db = struct {
 };
 
 // ---------------------------------------------------------------------------
-// Statement
+// 语句句柄
 // ---------------------------------------------------------------------------
 
 pub const Statement = struct {
@@ -226,7 +231,18 @@ pub const Statement = struct {
 fn bindValue(db: *c.sqlite3, stmt: *c.sqlite3_stmt, idx: c_int, value: anytype) Error!void {
     const T = @TypeOf(value);
     switch (@typeInfo(T)) {
-        .int => try check(db, c.sqlite3_bind_int64(stmt, idx, @intCast(value))),
+        .optional => {
+            if (value) |some| {
+                try bindValue(db, stmt, idx, some);
+            } else {
+                try check(db, c.sqlite3_bind_null(stmt, idx));
+            }
+        },
+        .int => {
+            if (@typeInfo(T).int.signedness == .unsigned and
+                @as(u128, @intCast(value)) > std.math.maxInt(i64)) return error.ValueOutOfRange;
+            try check(db, c.sqlite3_bind_int64(stmt, idx, @intCast(value)));
+        },
         .float, .comptime_float => try check(db, c.sqlite3_bind_double(stmt, idx, @floatCast(value))),
         .bool => try check(db, c.sqlite3_bind_int64(stmt, idx, @intFromBool(value))),
         .null => try check(db, c.sqlite3_bind_null(stmt, idx)),
@@ -248,7 +264,15 @@ fn parseRow(comptime T: type, allocator: std.mem.Allocator, stmt: *c.sqlite3_stm
     inline for (@typeInfo(T).@"struct".field_names, 0..) |f_name, i| {
         const col: c_int = @intCast(i);
         const is_null = c.sqlite3_column_type(stmt, col) == c.NULL;
-        switch (@typeInfo(@TypeOf(@field(row, f_name)))) {
+        const Field = @TypeOf(@field(row, f_name));
+        switch (@typeInfo(Field)) {
+            .optional => |optional| {
+                if (is_null) {
+                    @field(row, f_name) = null;
+                } else {
+                    @field(row, f_name) = try parseColumn(optional.child, allocator, stmt, col);
+                }
+            },
             .int => |it| {
                 if (is_null) {
                     @field(row, f_name) = 0;
@@ -281,7 +305,7 @@ fn parseRow(comptime T: type, allocator: std.mem.Allocator, stmt: *c.sqlite3_stm
                         const blob = c.sqlite3_column_blob(stmt, col);
                         const len: usize = @intCast(c.sqlite3_column_bytes(stmt, col));
                         const bytes: []align(1) const u8 = @as([*]align(1) const u8, @ptrCast(blob.?))[0..len];
-                        const dst = try allocator.alignedAlloc(f32, 4, len / 4);
+                        const dst = try allocator.alloc(f32, len / 4);
                         @memcpy(dst, @as([]align(1) const f32, @ptrCast(bytes)));
                         @field(row, f_name) = dst;
                     }
@@ -293,13 +317,78 @@ fn parseRow(comptime T: type, allocator: std.mem.Allocator, stmt: *c.sqlite3_stm
     return row;
 }
 
+fn parseColumn(comptime T: type, allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt, col: c_int) Error!T {
+    switch (@typeInfo(T)) {
+        .int => |it| {
+            const value = c.sqlite3_column_int64(stmt, col);
+            return switch (it.signedness) {
+                .signed => @intCast(value),
+                .unsigned => @intCast(@max(0, value)),
+            };
+        },
+        .float => return @floatCast(c.sqlite3_column_double(stmt, col)),
+        .bool => return c.sqlite3_column_int64(stmt, col) != 0,
+        .pointer => |p| {
+            if (p.size == .slice and p.child == u8) {
+                const txt = c.sqlite3_column_text(stmt, col) orelse return "";
+                const len: usize = @intCast(c.sqlite3_column_bytes(stmt, col));
+                return try allocator.dupe(u8, txt[0..len]);
+            }
+            return error.SqliteError;
+        },
+        else => return error.SqliteError,
+    }
+}
+
+fn freeValue(allocator: std.mem.Allocator, value: anytype) void {
+    switch (@typeInfo(@TypeOf(value))) {
+        .optional => if (value) |some| freeValue(allocator, some),
+        .pointer => |p| if (p.size == .slice) allocator.free(value),
+        else => {},
+    }
+}
+
 fn freeRow(comptime T: type, allocator: std.mem.Allocator, row: *T) void {
     inline for (@typeInfo(T).@"struct".field_names) |f_name| {
-        switch (@typeInfo(@TypeOf(@field(row, f_name)))) {
-            .pointer => |p| {
-                if (p.size == .slice) allocator.free(@field(row, f_name));
-            },
-            else => {},
-        }
+        freeValue(allocator, @field(row, f_name));
     }
+}
+
+test "blob binding roundtrip rejects unsigned values beyond i64" {
+    const allocator = std.testing.allocator;
+    var db = try @import("sqlite.zig").openMemory();
+    defer db.deinit();
+    try db.execDynamic("CREATE TABLE blobs (v BLOB)", .{}, .{});
+    const vec: []const f32 = &.{ 1, 2, 3 };
+    try db.execDynamic("INSERT INTO blobs(v) VALUES (?)", .{}, .{vec});
+    const rows = try db.allDynamicAlloc(struct { v: []f32 }, allocator, "SELECT v FROM blobs", .{}, .{});
+    defer {
+        for (rows) |*row| allocator.free(row.v);
+        allocator.free(rows);
+    }
+    try std.testing.expectEqual(@as(usize, 1), rows.len);
+    try std.testing.expectEqualSlices(f32, vec, rows[0].v);
+    try std.testing.expectError(error.ValueOutOfRange, db.execDynamic("SELECT ?", .{}, .{@as(u64, std.math.maxInt(u64))}));
+}
+
+test "optional sqlite values bind and decode null distinctly" {
+    const allocator = std.testing.allocator;
+    var db = try @import("sqlite.zig").openMemory();
+    defer db.deinit();
+    try db.execDynamic("CREATE TABLE nullable_values (at INTEGER, note TEXT)", .{}, .{});
+    try db.execDynamic("INSERT INTO nullable_values VALUES (?, ?)", .{}, .{ @as(?i64, null), @as(?[]const u8, null) });
+    try db.execDynamic("INSERT INTO nullable_values VALUES (?, ?)", .{}, .{ @as(?i64, 42), @as(?[]const u8, "memo") });
+
+    const Row = struct { at: ?i64, note: ?[]const u8 };
+    var stmt = try db.prepareDynamic("SELECT at, note FROM nullable_values ORDER BY rowid");
+    defer stmt.deinit();
+    const rows = try stmt.all(Row, allocator, .{}, .{});
+    defer {
+        for (rows) |*row| freeRow(Row, allocator, row);
+        allocator.free(rows);
+    }
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    try std.testing.expect(rows[0].at == null and rows[0].note == null);
+    try std.testing.expectEqual(@as(?i64, 42), rows[1].at);
+    try std.testing.expectEqualStrings("memo", rows[1].note.?);
 }

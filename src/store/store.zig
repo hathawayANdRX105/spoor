@@ -12,6 +12,12 @@ pub const truth = @import("truth.zig");
 pub const fts = @import("fts.zig");
 pub const vector = @import("vector.zig");
 pub const graph = @import("graph.zig");
+pub const fact_graph = @import("fact_graph.zig");
+pub const multi_tag = @import("multi_tag.zig");
+pub const incremental = @import("incremental.zig");
+pub const terrain = @import("terrain.zig");
+pub const domain = @import("domain.zig");
+pub const temporal_adapter = @import("temporal_adapter.zig");
 pub const timeseries = @import("timeseries.zig");
 
 /// 检索索引能力面（接口层）。
@@ -32,8 +38,12 @@ pub fn openDatabase(allocator: std.mem.Allocator, path: []const u8) !Database {
     try truth.migrate(&db);
     try fts.migrate(&db);
     try graph.migrate(&db);
+    try fact_graph.migrate(&db);
     try vector.migrate(&db);
     try timeseries.migrate(&db);
+    try terrain.migrate(&db);
+    try domain.migrate(&db);
+    try temporal_adapter.migrate(&db);
     try tx.commit();
 
     return db;
@@ -67,6 +77,12 @@ test {
     _ = truth;
     _ = fts;
     _ = graph;
+    _ = fact_graph;
+    _ = multi_tag;
+    _ = incremental;
+    _ = terrain;
+    _ = domain;
+    _ = temporal_adapter;
     _ = vector;
     _ = timeseries;
     _ = index;

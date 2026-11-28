@@ -1,0 +1,23 @@
+name: 构建与测试
+
+# 任何推送和拉取请求都跑同一套本地构建测试命令。
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # 版本与 build.zig.zon 的 minimum_zig_version 保持一致。
+      - name: 安装 Zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: "0.17.1"
+
+      - name: 构建并运行全部测试
+        # CLI golden 测试会启动 zig-out/bin/spoor，test 步骤已依赖安装。
+        run: zig build test --summary all

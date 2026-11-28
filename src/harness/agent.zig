@@ -75,6 +75,22 @@ pub fn investigate(
     var web_ok = false;
     var web_count: usize = 0;
 
+    // 可选 temporal 臂：通过环境变量配置，不设置时保持原有检索行为。
+    var temporal: ?spoor.store.temporal_adapter.TemporalQuery = null;
+    if (environ_map.get("SPOOR_TEMPORAL_SUBJECT")) |subject| {
+        const valid_at: ?i64 = if (environ_map.get("SPOOR_TEMPORAL_VALID_AT")) |value| std.fmt.parseInt(i64, value, 10) catch null else null;
+        const mode: spoor.store.temporal_adapter.TemporalMode = if (environ_map.get("SPOOR_TEMPORAL_MODE")) |value|
+            (if (std.mem.eql(u8, value, "boost_only")) .boost_only else .hard_filter)
+        else
+            .hard_filter;
+        temporal = .{
+            .subject = subject,
+            .relation = environ_map.get("SPOOR_TEMPORAL_RELATION"),
+            .scope = .{ .valid_at = valid_at },
+            .mode = mode,
+        };
+    }
+
     var round_idx: usize = 0;
     while (round_idx < opts.max_rounds) : (round_idx += 1) {
         // --- 单轮检索编排（三臂 → RRF → judge rerank）下沉在 retrieve/hybrid ---
@@ -87,6 +103,7 @@ pub fn investigate(
             .graph_seed = graph_seed,
             .edge_type = "links",
             .graph_depth = opts.graph_depth,
+            .temporal = temporal,
         }, opts.top_k);
         defer allocator.free(hr.chunk_ids);
 
