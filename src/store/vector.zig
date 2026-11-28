@@ -93,7 +93,7 @@ pub fn cosineSimilarity(a: []align(1) const f32, b: []align(1) const f32) f32 {
     return dot / (std.math.sqrt(na) * std.math.sqrt(nb));
 }
 
-test "flat cosine search" {
+test "存储测试：扁平余弦检索" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -110,7 +110,7 @@ test "flat cosine search" {
     try std.testing.expect(top[0].score > top[1].score);
 }
 
-test "Impl satisfies index.VectorIndex (insert + search via interface)" {
+test "存储测试：实现满足 VectorIndex 接口（插入与检索）" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

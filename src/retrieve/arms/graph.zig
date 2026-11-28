@@ -13,7 +13,7 @@ pub fn search(graph_index: spoor.store.index.GraphIndex, seed_id: u64, etype: []
     return ids;
 }
 
-test "graph arm maps index hits to node ids" {
+test "检索测试：图臂把索引命中映射为节点 id" {
     const allocator = std.testing.allocator;
     var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();

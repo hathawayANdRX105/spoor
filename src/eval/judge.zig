@@ -33,7 +33,7 @@ pub fn judgeRelevance(
     return try spoor.judge_mod.rerank(allocator, io, judge_config, query, candidates);
 }
 
-test "judge relevance disabled returns empty" {
+test "判断测试：judge 关闭时重排为空" {
     const allocator = std.testing.allocator;
     const hits = try judgeRelevance(allocator, dummy_io, .{}, "q", &[_]u64{1});
     defer allocator.free(hits);

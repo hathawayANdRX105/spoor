@@ -1,5 +1,5 @@
-//! P6 小说领域扩展：叙事顺序 / 角色知识 / 阵营 / 连续性冲突。
-//! 领域数据放在独立扩展表，不污染 P1–P5 的通用事实 schema。
+//! 小说领域扩展：叙事顺序 / 角色知识 / 阵营 / 连续性冲突。
+//! 领域数据放在独立扩展表，不污染通用事实 schema。
 //! narrative_order 与故事内 valid_time 完全独立（支持倒叙）。
 
 const std = @import("std");
@@ -37,14 +37,17 @@ pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE TABLE IF NOT EXISTS exclusive_relation (relation TEXT PRIMARY KEY);", .{}, .{});
 }
 
+/// 设置事件的叙事顺序；与故事内 valid_time 无关。
 pub fn setNarrativeOrder(db: *Database, event_id: u64, order: i64) !void {
     try db.execDynamic("INSERT INTO narrative_ref(event_id, narrative_order) VALUES (?, ?) ON CONFLICT(event_id) DO UPDATE SET narrative_order=excluded.narrative_order", .{}, .{ event_id, order });
 }
 
+/// 读取事件的叙事顺序。
 pub fn getNarrativeOrder(db: *Database, event_id: u64, allocator: std.mem.Allocator) !?NarrativeRef {
     return try db.oneDynamicAlloc(NarrativeRef, allocator, "SELECT event_id, narrative_order FROM narrative_ref WHERE event_id=?", .{}, .{event_id});
 }
 
+/// 设置角色对稳定事实的获知区间；已存在则覆盖。
 pub fn setKnowledge(db: *Database, knowledge: Knowledge) !void {
     if ((try truth.getFact(db, knowledge.fact_id)) == null) return error.FactNotFound;
     try db.execDynamic("INSERT INTO knowledge(entity_id, fact_id, valid_from, valid_to) VALUES (?, ?, ?, ?) " ++
@@ -53,6 +56,7 @@ pub fn setKnowledge(db: *Database, knowledge: Knowledge) !void {
     });
 }
 
+/// 设置角色阵营归属区间；已存在则覆盖。
 pub fn setFactionMembership(db: *Database, membership: FactionMembership) !void {
     try db.execDynamic("INSERT INTO faction_membership(entity_id, faction_id, valid_from, valid_to) VALUES (?, ?, ?, ?) " ++
         "ON CONFLICT(entity_id, faction_id) DO UPDATE SET valid_from=excluded.valid_from, valid_to=excluded.valid_to", .{}, .{
@@ -93,7 +97,7 @@ pub fn knownFacts(db: *Database, entity_id: []const u8, at: i64, allocator: std.
     return try collectFactViews(db, ids, allocator);
 }
 
-/// 第一版只报告 value_overlap；knowledge_gap 由 knownFacts 单独查询。
+/// 只报告 value_overlap；knowledge_gap 由 knownFacts 单独查询。
 pub fn continuityConflicts(db: *Database, window: ?truth.TimeRange, allocator: std.mem.Allocator) ![]Conflict {
     if (window) |w| if (w.to <= w.from) return error.InvalidTimeWindow;
     const relations = try db.allDynamicAlloc(
@@ -177,15 +181,14 @@ fn collectFactViews(db: *Database, ids: []const FactIdRow, allocator: std.mem.Al
 fn createEventWithFact(db: *Database, valid_from: ?i64) !struct { event_id: u64, fact_id: u64 } {
     const event_id = try truth.insertEvent(db, .{ .kind = "scene", .content = "a scene" }, 1);
     const fact_id = try truth.createFact(db, .{ .subject = "hero", .relation = "at", .object = "tower", .valid_from = valid_from }, 1);
-    // 事件版本 → 来源事实的映射是 P1 真实写入路径；这里直接写既有表，
-    // 仅作为测试 fixture（事件抽取本身不在本仓库范围内）。
+    // 事件版本 → 来源事实的映射；这里直接写既有表，仅作测试夹具。
     const row = (try db.oneDynamicAlloc(struct { version_id: u64 }, std.heap.page_allocator, "SELECT version_id FROM memory_event_versions WHERE event_id=? ORDER BY version_id DESC LIMIT 1", .{}, .{event_id})).?;
     const source_key: []const u8 = "f1";
     try db.execDynamic("INSERT INTO event_fact_source(event_version_id, source_key, fact_id) VALUES (?, ?, ?)", .{}, .{ row.version_id, source_key, fact_id });
     return .{ .event_id = event_id, .fact_id = fact_id };
 }
 
-test "narrative order is independent of story time" {
+test "小说测试：叙事顺序独立于故事时间" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -205,7 +208,7 @@ test "narrative order is independent of story time" {
     try std.testing.expectEqual(@as(usize, 0), none.len);
 }
 
-test "knowledge filters by learning time" {
+test "小说测试：知识按角色获知时间过滤" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -221,7 +224,7 @@ test "knowledge filters by learning time" {
     try std.testing.expectEqual(@as(usize, 1), after.len);
 }
 
-test "exclusive relations report overlapping values only" {
+test "小说测试：互斥关系只报告重叠值冲突" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

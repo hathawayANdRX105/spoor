@@ -81,7 +81,7 @@ pub const FactQuery = struct {
     include_retracted: bool = false,
     limit: usize = 200,
 };
-/// 建立/扩展真值 schema，并为旧版 facts 表补建初始版本。
+/// 建立/扩展真值 schema，并为既有 facts 表补建初始版本。
 pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, title TEXT NOT NULL);", .{}, .{});
     try db.execDynamic("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL, text TEXT NOT NULL);", .{}, .{});
@@ -178,6 +178,7 @@ pub fn selectChunksByDocument(db: *Database, document_id: u64, allocator: std.me
     return try stmt.all(Chunk, allocator, .{}, .{document_id});
 }
 
+/// 写入事件及首个版本，并标记 dirty_event。
 pub fn insertEvent(db: *Database, draft: NewEvent, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -189,10 +190,12 @@ pub fn insertEvent(db: *Database, draft: NewEvent, recorded_at: i64) !u64 {
     return event_id;
 }
 
+/// 追加事件新版本并关闭旧 tx 区间，返回 event_version_id。
 pub fn reviseEvent(db: *Database, event_id: u64, draft: NewEvent, recorded_at: i64) !u64 {
     return try appendEventVersion(db, event_id, draft, recorded_at, false);
 }
 
+/// 追加事件 tombstone 版本；来源事实保留。
 pub fn retractEvent(db: *Database, event_id: u64, recorded_at: i64) !u64 {
     var old = (try currentEventVersion(db, std.heap.page_allocator, event_id)) orelse return error.EventNotFound;
     defer freeEventVersion(std.heap.page_allocator, &old);
@@ -271,6 +274,7 @@ fn freeEventVersion(allocator: std.mem.Allocator, version: *EventVersion) void {
     if (version.source_ref) |source_ref| allocator.free(source_ref);
 }
 
+/// 按 scope 读取事件当前版本；include_retracted 决定是否返回 tombstone。
 pub fn getEvent(db: *Database, event_id: u64, scope: TemporalScope, include_retracted: bool, allocator: std.mem.Allocator) !?EventVersion {
     if (scope.known_at) |at| {
         return try db.oneDynamicAlloc(EventVersion, allocator,
@@ -282,12 +286,14 @@ pub fn getEvent(db: *Database, event_id: u64, scope: TemporalScope, include_retr
         .{}, .{ event_id, include_retracted });
 }
 
+/// 按 tx_from 返回事件完整版本历史。
 pub fn listEventVersions(db: *Database, event_id: u64, allocator: std.mem.Allocator) ![]EventVersion {
     var stmt = try db.prepareDynamic("SELECT version_id, event_id, tx_from, tx_to, occurred_at, kind, content, source_ref, retracted FROM memory_event_versions WHERE event_id = ? ORDER BY tx_from, version_id");
     defer stmt.deinit();
     return try stmt.all(EventVersion, allocator, .{}, .{event_id});
 }
 
+/// 按 scope 列出事件版本，include_retracted 控制 tombstone。
 pub fn listEvents(db: *Database, scope: TemporalScope, include_retracted: bool, allocator: std.mem.Allocator) ![]EventVersion {
     if (scope.known_at) |at| {
         var stmt = try db.prepareDynamic("SELECT version_id, event_id, tx_from, tx_to, occurred_at, kind, content, source_ref, retracted FROM memory_event_versions WHERE tx_from <= ? AND (tx_to IS NULL OR ? < tx_to) AND (? OR retracted = 0) ORDER BY event_id, tx_from DESC");
@@ -299,6 +305,7 @@ pub fn listEvents(db: *Database, scope: TemporalScope, include_retracted: bool, 
     return try stmt.all(EventVersion, allocator, .{}, .{include_retracted});
 }
 
+/// 把事件版本与稳定 fact_id 按 source_key 绑定；同键不同事实报 SourceKeyConflict。
 pub fn linkEventFact(db: *Database, event_version_id: u64, source_key: []const u8, fact_id: u64) !void {
     const existing = try db.oneDynamicAlloc(struct { fact_id: u64 }, std.heap.page_allocator,
         "SELECT fact_id FROM event_fact_source WHERE event_version_id = ? AND source_key = ?", .{}, .{ event_version_id, source_key });
@@ -314,6 +321,7 @@ pub fn linkEventFact(db: *Database, event_version_id: u64, source_key: []const u
     try db.execDynamic("INSERT INTO event_fact_source(event_version_id, source_key, fact_id) VALUES (?, ?, ?)", .{}, .{ event_version_id, source_key, fact_id });
 }
 
+/// 返回事件版本关联的稳定 fact_id 列表。
 pub fn sourceFacts(db: *Database, event_version_id: u64, allocator: std.mem.Allocator) ![]u64 {
     var stmt = try db.prepareDynamic("SELECT fact_id AS id FROM event_fact_source WHERE event_version_id = ? ORDER BY source_key");
     defer stmt.deinit();
@@ -324,6 +332,7 @@ pub fn sourceFacts(db: *Database, event_version_id: u64, allocator: std.mem.Allo
     return ids;
 }
 
+/// 创建稳定 fact_id 并追加首个版本；写入后自动归类。
 pub fn createFact(db: *Database, draft: FactDraft, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -342,10 +351,12 @@ fn createFactInTransaction(db: *Database, draft: FactDraft, recorded_at: i64) !u
     return id;
 }
 
+/// 追加新版本并关闭旧 tx 区间，fact_id 不变；写入后自动归类。
 pub fn correctFact(db: *Database, fact_id: u64, replacement: FactDraft, recorded_at: i64) !u64 {
     return try appendFactVersion(db, fact_id, replacement, recorded_at, false);
 }
 
+/// 设置世界时间 valid_to 并追加版本。
 pub fn endFact(db: *Database, fact_id: u64, valid_to: i64, recorded_at: i64) !u64 {
     var old = (try currentFactVersion(db, std.heap.page_allocator, fact_id)) orelse return error.FactNotFound;
     defer freeFactVersion(std.heap.page_allocator, &old);
@@ -362,6 +373,7 @@ pub fn endFact(db: *Database, fact_id: u64, valid_to: i64, recorded_at: i64) !u6
     }, recorded_at, false);
 }
 
+/// 追加 tombstone 版本；当前查询隐藏，历史仍可查。
 pub fn retractFact(db: *Database, fact_id: u64, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -478,6 +490,7 @@ fn currentFactVersion(db: *Database, allocator: std.mem.Allocator, fact_id: u64)
         .{}, .{fact_id});
 }
 
+/// 按 tx_from 返回事实完整版本历史。
 pub fn listFactVersions(db: *Database, fact_id: u64, allocator: std.mem.Allocator) ![]FactVersion {
     var stmt = try db.prepareDynamic("SELECT version_id, fact_id, subject, relation, object, valid_from, valid_to, tx_from, tx_to, supersedes_version_id, retracted, confidence FROM fact_versions WHERE fact_id = ? ORDER BY tx_from, version_id");
     defer stmt.deinit();
@@ -518,10 +531,12 @@ fn freeOwnedRow(comptime T: type, allocator: std.mem.Allocator, row: *T) void {
     }
 }
 
+/// 读取稳定事实节点是否存在。
 pub fn getFact(db: *Database, fact_id: u64) !?Fact {
     return try db.oneDynamicAlloc(Fact, std.heap.page_allocator, "SELECT id FROM facts WHERE id = ?", .{}, .{fact_id});
 }
 
+/// 按 scope 读取事实当前版本；include_retracted 决定是否返回 tombstone。
 pub fn getFactVersion(db: *Database, fact_id: u64, scope: TemporalScope, include_retracted: bool, allocator: std.mem.Allocator) !?FactVersion {
     const known_clause = if (scope.known_at == null)
         "tx_to IS NULL"
@@ -553,6 +568,7 @@ const FlatFactView = struct {
     confidence: f64,
 };
 
+/// 按 subject/relation/tag/scope 列出事实视图。
 pub fn listFacts(db: *Database, query: FactQuery, allocator: std.mem.Allocator) ![]FactView {
     const sql =
         "SELECT v.fact_id, v.version_id, v.fact_id, v.subject, v.relation, v.object, v.valid_from, v.valid_to, v.tx_from, v.tx_to, v.supersedes_version_id, v.retracted, v.confidence " ++
@@ -596,6 +612,7 @@ pub fn listFacts(db: *Database, query: FactQuery, allocator: std.mem.Allocator) 
     return views;
 }
 
+/// 纵向查询：按标签返回事实视图（等价 listFacts 的 tag 过滤）。
 pub fn factsByTag(db: *Database, query: FactQuery, allocator: std.mem.Allocator) ![]FactView {
     return try listFacts(db, query, allocator);
 }
@@ -604,6 +621,7 @@ fn markTagDirty(db: *Database, tag_id: u64) !void {
     try db.execDynamic("INSERT INTO dirty_region(tag_id) VALUES (?) ON CONFLICT(tag_id) DO NOTHING", .{}, .{tag_id});
 }
 
+/// 创建标签，label 唯一。
 pub fn createTag(db: *Database, draft: TagDraft) !u64 {
     try db.execDynamic("INSERT INTO tags(label, description, archived) VALUES (?, ?, 0)", .{}, .{ draft.label, draft.description });
     const id: u64 = @intCast(db.getLastInsertRowID());
@@ -611,16 +629,19 @@ pub fn createTag(db: *Database, draft: TagDraft) !u64 {
     return id;
 }
 
+/// 按 id 读取标签。
 pub fn getTag(db: *Database, allocator: std.mem.Allocator, tag_id: u64) !?Tag {
     return try db.oneDynamicAlloc(Tag, allocator, "SELECT id, label, description, archived FROM tags WHERE id = ?", .{}, .{tag_id});
 }
 
+/// 按文本/归档状态列出标签。
 pub fn listTags(db: *Database, query: TagQuery, allocator: std.mem.Allocator) ![]Tag {
     var stmt = try db.prepareDynamic("SELECT id, label, description, archived FROM tags WHERE (? IS NULL OR label LIKE '%' || ? || '%' OR description LIKE '%' || ? || '%') AND (? OR archived = 0) ORDER BY label, id LIMIT ?");
     defer stmt.deinit();
     return try stmt.all(Tag, allocator, .{}, .{ query.text, query.text, query.text, query.include_archived, query.limit });
 }
 
+/// 修改标签名与描述。
 pub fn updateTag(db: *Database, tag_id: u64, patch: TagPatch) !void {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -629,6 +650,7 @@ pub fn updateTag(db: *Database, tag_id: u64, patch: TagPatch) !void {
     try tx.commit();
 }
 
+/// 归档标签，保留历史。
 pub fn archiveTag(db: *Database, tag_id: u64) !void {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -671,6 +693,7 @@ fn markFactRelabeled(db: *Database, fact_id: u64, tag_id: u64) !void {
     try db.execDynamic("INSERT INTO dirty_fact(fact_id, reason, marked_at) VALUES (?, 'relabel', 0) ON CONFLICT(fact_id) DO UPDATE SET reason='relabel'", .{}, .{fact_id});
 }
 
+/// 把 source 标签合并到 target，manual 优先。
 pub fn mergeTags(db: *Database, source_id: u64, target_id: u64) !void {
     if (source_id == target_id) return error.InvalidArgument;
     var tx = try @import("sqlite.zig").Transaction.begin(db);
@@ -696,6 +719,7 @@ pub fn mergeTags(db: *Database, source_id: u64, target_id: u64) !void {
     try tx.commit();
 }
 
+/// 仅当标签无引用时物理删除，并清理地形派生行。
 pub fn deleteUnusedTag(db: *Database, tag_id: u64) !void {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -709,6 +733,7 @@ pub fn deleteUnusedTag(db: *Database, tag_id: u64) !void {
     try tx.commit();
 }
 
+/// 写入 fact/tag 关联；auto 不覆盖 manual。
 pub fn setFactTag(db: *Database, fact_id: u64, tag_id: u64, source: FactTagSource, weight: f64) !void {
     _ = try setFactTagApplied(db, fact_id, tag_id, source, weight);
 }
@@ -723,6 +748,7 @@ pub fn setFactTagApplied(db: *Database, fact_id: u64, tag_id: u64, source: FactT
     return applied;
 }
 
+/// 删除 manual 关联，返回是否真的删除了行。
 pub fn removeManualFactTag(db: *Database, fact_id: u64, tag_id: u64) !bool {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -772,6 +798,7 @@ fn tokenOverlap(a: []const u8, b: []const u8) usize {
     return count;
 }
 
+/// 用建议批量刷新 auto 标签，manual 优先。
 pub fn applyAutoTags(db: *Database, fact_id: u64, suggestions: []const TagSuggestion, threshold: f64) !void {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -818,7 +845,7 @@ fn autoTagFactInTransaction(db: *Database, fact_id: u64) !void {
     try applyAutoTagsInTransaction(db, fact_id, suggestions, DEFAULT_AUTO_TAG_THRESHOLD);
 }
 
-test "retractEventFact only retracts facts with no other source" {
+test "存储测试：retractEventFact 只撤回无其它来源的事实" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -839,7 +866,7 @@ test "retractEventFact only retracts facts with no other source" {
     try std.testing.expect((try getFactVersion(&db, f, .{}, false, allocator)) == null);
 }
 
-test "retract clears stale auto tags and retractEventVersion accepts same-ms time" {
+test "存储测试：撤回会清理陈旧 auto 标签，retractEventVersion 接受同毫秒时间" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -855,7 +882,7 @@ test "retract clears stale auto tags and retractEventVersion accepts same-ms tim
     _ = try retractEventVersion(&db, version, 10);
 }
 
-test "reconcileEvent reuses stable fact id and appends changed versions" {
+test "存储测试：reconcileEvent 复用稳定 fact_id 并追加变更版本" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -887,7 +914,7 @@ test "reconcileEvent reuses stable fact id and appends changed versions" {
     try std.testing.expectEqualStrings("cave", after[1].object);
 }
 
-test "auto tags run on every write and never overwrite manual" {
+test "存储测试：每次写入都自动归类且 manual 不被覆盖" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -918,7 +945,7 @@ test "auto tags run on every write and never overwrite manual" {
     try std.testing.expectEqual(@as(f64, 0.9), after[0].weight);
 }
 
-test "retractEventVersion keeps source facts" {
+test "存储测试：retractEventVersion 保留来源事实" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -935,7 +962,7 @@ test "retractEventVersion keeps source facts" {
     try std.testing.expect((try getFact(&db, fact_id)) != null);
 }
 
-test "suggestTags ranks existing tags by deterministic token overlap" {
+test "存储测试：suggestTags 按确定性 token 重叠排序" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -950,7 +977,7 @@ test "suggestTags ranks existing tags by deterministic token overlap" {
     try std.testing.expect(suggestions[0].score > 0);
 }
 
-test "fact versions preserve system-time history and stable identity" {
+test "存储测试：事实版本保留系统时间历史与稳定身份" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -986,7 +1013,7 @@ test "fact versions preserve system-time history and stable identity" {
     try std.testing.expect(hidden == null);
 }
 
-test "manual fact tag overrides auto and mergeTags avoids nested transactions" {
+test "存储测试：manual 标签覆盖 auto，mergeTags 避免嵌套事务" {
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
@@ -1021,7 +1048,7 @@ test "manual fact tag overrides auto and mergeTags avoids nested transactions" {
     try std.testing.expectEqual(@as(u64, 2), dirty.?.n);
 }
 
-test "event versions and source provenance are append-only" {
+test "存储测试：事件版本与来源证据仅追加" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -1049,7 +1076,7 @@ test "event versions and source provenance are append-only" {
     try std.testing.expectEqual(fact_id, source_ids[0]);
 }
 
-test "setFactTagApplied reports whether auto lost to manual" {
+test "存储测试：setFactTagApplied 报告 auto 是否输给 manual" {
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
@@ -1059,7 +1086,7 @@ test "setFactTagApplied reports whether auto lost to manual" {
     try std.testing.expect(!(try setFactTagApplied(&db, fact_id, tag_id, .auto, 0.1)));
 }
 
-test "factsByTag applies both time axes and explicit stable ordering" {
+test "存储测试：factsByTag 同时应用两个时间轴并稳定排序" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -1081,7 +1108,7 @@ test "factsByTag applies both time axes and explicit stable ordering" {
     try std.testing.expectEqual(f1, known_110[0].fact_id);
 }
 
-test "auto tags cannot overwrite manual and auto refresh removes stale suggestions" {
+test "存储测试：auto 不覆盖 manual，自动刷新会移除过期建议" {
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try migrate(&db);
@@ -1105,7 +1132,7 @@ test "auto tags cannot overwrite manual and auto refresh removes stale suggestio
     try std.testing.expectEqual(@as(u64, 1), auto_b_row.?.n);
 }
 
-test "insert and select document/chunk/fact" {
+test "存储测试：插入并查询文档/块/事实" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

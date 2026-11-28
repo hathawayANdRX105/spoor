@@ -19,7 +19,7 @@ pub const harness = @import("harness/harness.zig");
 pub const eval = @import("eval/eval.zig");
 pub const judge_mod = @import("judge/judge.zig");
 
-test "facade re-exports every layer" {
+test "库测试：facade 重新导出所有层" {
     _ = store;
     _ = retrieve;
     _ = websearch;

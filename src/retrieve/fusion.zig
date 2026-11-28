@@ -38,7 +38,7 @@ pub fn reciprocalRankFusion(allocator: std.mem.Allocator, ranked_lists: []const 
     return result;
 }
 
-test "rrf fusion ranks shared ids first" {
+test "检索测试：RRF 融合把共享 id 排在最前" {
     const allocator = std.testing.allocator;
     const l1 = [_]u64{ 1, 2, 3 };
     const l2 = [_]u64{ 2, 3, 4 };

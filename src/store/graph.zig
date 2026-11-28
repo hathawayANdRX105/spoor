@@ -106,7 +106,7 @@ pub fn walk(db: *Database, start_id: u64, max_depth: u32, etype: []const u8, all
     return try stmt.all(WalkNode, allocator, .{}, .{ start_id, max_depth, etype });
 }
 
-test "insert nodes/edges, neighbors, and recursive walk" {
+test "存储测试：插入节点/边、邻居与递归遍历" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -158,7 +158,7 @@ test "insert nodes/edges, neighbors, and recursive walk" {
     try std.testing.expect(lone[0].id == 9999 and lone[0].depth == 0);
 }
 
-test "Impl satisfies index.GraphIndex (insert + neighbors + walk via interface)" {
+test "存储测试：实现满足 GraphIndex 接口（插入、邻居与遍历）" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

@@ -1,4 +1,4 @@
-//! P6 harness 适配：事实 id 通过 fact_chunk 映射到 chunk id 后才能进入 RRF。
+//! harness 适配：事实 id 通过 fact_chunk 映射到 chunk id 后才能进入 RRF。
 //! temporal 检索不把 fact id 直接塞进融合列表。
 
 const std = @import("std");
@@ -20,6 +20,7 @@ pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE INDEX IF NOT EXISTS idx_fact_chunk_chunk ON fact_chunk(chunk_id, fact_id);", .{}, .{});
 }
 
+/// 建立 fact_id→chunk_id 多对多映射；同键不同事实报 SourceKeyConflict。
 pub fn linkFactChunk(db: *Database, fact_id: u64, chunk_id: u64) !void {
     if ((try truth.getFact(db, fact_id)) == null) return error.FactNotFound;
     // SELECT 1 避免 selectChunk() 分配并泄漏 chunk.text。
@@ -28,6 +29,7 @@ pub fn linkFactChunk(db: *Database, fact_id: u64, chunk_id: u64) !void {
     try db.execDynamic("INSERT OR IGNORE INTO fact_chunk(fact_id, chunk_id) VALUES (?, ?)", .{}, .{ fact_id, chunk_id });
 }
 
+/// 删除 fact_id→chunk_id 映射。
 pub fn unlinkFactChunk(db: *Database, fact_id: u64, chunk_id: u64) !void {
     try db.execDynamic("DELETE FROM fact_chunk WHERE fact_id=? AND chunk_id=?", .{}, .{ fact_id, chunk_id });
 }
@@ -86,7 +88,7 @@ fn qualifiedChunkIds(db: *Database, query: TemporalQuery, allocator: std.mem.All
     return try ids.toOwnedSlice(allocator);
 }
 
-test "fact-chunk mapping feeds temporal candidates and hard filter" {
+test "存储测试：fact-chunk 映射为 temporal 候选与硬过滤供数" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

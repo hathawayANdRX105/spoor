@@ -49,7 +49,7 @@ pub fn openDatabase(allocator: std.mem.Allocator, path: []const u8) !Database {
     return db;
 }
 
-/// 默认检索索引：当前实现为 SQLite 派生索引。
+/// 默认检索索引使用 SQLite 派生索引。
 ///
 /// 持有本结构体的栈帧必须比取出的 index 能力面活得更久（ctx 指向内部字段）。
 pub const Indexes = struct {
@@ -88,7 +88,7 @@ test {
     _ = index;
 }
 
-test "Indexes.init exposes both capability surfaces" {
+test "存储测试：Indexes.init 暴露两个能力面" {
     const allocator = std.testing.allocator;
     var db = try openDatabase(allocator, ":memory:");
     defer db.deinit();

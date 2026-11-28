@@ -29,7 +29,7 @@ pub fn range(db: *Database, from_ts: i64, to_ts: i64, allocator: std.mem.Allocat
     return try stmt.all(Event, allocator, .{}, .{ from_ts, to_ts });
 }
 
-test "append and range query" {
+test "存储测试：追加与范围查询" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

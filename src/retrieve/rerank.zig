@@ -6,7 +6,7 @@ pub fn rerank(allocator: std.mem.Allocator, ids: []const u64) ![]u64 {
     return try allocator.dupe(u64, ids);
 }
 
-test "rerank identity" {
+test "检索测试：rerank 保持输入顺序" {
     const allocator = std.testing.allocator;
     const input = [_]u64{ 3, 1, 2 };
     const out = try rerank(allocator, &input);

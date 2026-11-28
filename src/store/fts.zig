@@ -77,7 +77,7 @@ pub fn searchKeyword(db: *Database, keyword: []const u8, allocator: std.mem.Allo
     return try stmt.all(Match, allocator, .{}, .{mq});
 }
 
-test "fts5 bm25 search over chunks" {
+test "存储测试：FTS5 BM25 在块上的检索" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -115,7 +115,7 @@ test "fts5 bm25 search over chunks" {
     try std.testing.expectEqual(0, none.len);
 }
 
-test "fts5 trigram chinese substring" {
+test "存储测试：FTS5 trigram 中文子串" {
     const allocator = std.testing.allocator;
     var db = try @import("spoor").store.sqlite.openMemory();
     defer db.deinit();

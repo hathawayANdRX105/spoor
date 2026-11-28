@@ -1,5 +1,5 @@
-//! P3 多标签并发查询：每个标签纵向取事实，再沿事实图横向扩散，按 coverage 合并。
-//! 第一版只实现 coverage；排序稳定、预算可复现。
+//! 多标签并发查询：每个标签纵向取事实，再沿事实图横向扩散，按 coverage 合并。
+//! 排序稳定、预算可复现。
 
 const std = @import("std");
 const Database = @import("sqlite.zig").Database;
@@ -36,6 +36,7 @@ const Entry = struct {
     best_strength: f64 = 1.0,
 };
 
+/// 多标签纵向取事实 + 图扩散，按 coverage、强度、时间稳定排序并截断 top_k。
 pub fn query(db: *Database, q: Query, allocator: std.mem.Allocator) !Result {
     if (q.per_tag_nodes == 0) return error.InvalidArgument;
     const tags = try uniqueSorted(q.tag_ids, allocator);
@@ -211,7 +212,7 @@ fn uniqueSorted(values: []const u64, allocator: std.mem.Allocator) ![]u64 {
     return try allocator.realloc(result, len);
 }
 
-test "multi-tag coverage merges vertical and graph results without double counting" {
+test "存储测试：多标签 coverage 合并纵向与图结果且不重复计数" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -255,7 +256,7 @@ test "multi-tag coverage merges vertical and graph results without double counti
     try std.testing.expect(!result.truncated);
 }
 
-test "multi-tag top_k returns a slice whose length matches its allocation" {
+test "存储测试：多标签 top_k 返回长度与分配一致的 slice" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -274,7 +275,7 @@ test "multi-tag top_k returns a slice whose length matches its allocation" {
     free(allocator, result);
 }
 
-test "multi-tag budget exhausts with truncated marker" {
+test "存储测试：多标签预算耗尽时返回 truncated 标记" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

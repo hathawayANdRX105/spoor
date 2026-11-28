@@ -327,7 +327,7 @@ pub const Mock = struct {
 
 const net = std.Io.net;
 
-test "mock rerank orders by relevance" {
+test "判断测试：mock 重排按相关性排序" {
     const allocator = std.testing.allocator;
     const candidates = [_]Candidate{
         .{ .id = "a", .text = "the transformer architecture" },
@@ -345,7 +345,7 @@ test "mock rerank orders by relevance" {
     try std.testing.expect(hits[0].relevance > hits[2].relevance);
 }
 
-test "near-zero miss detection" {
+test "判断测试：near-zero miss 检测" {
     const hits = [_]Hit{
         .{ .id = "a", .relevance = 0.01 },
         .{ .id = "b", .relevance = 0.03 },

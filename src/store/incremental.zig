@@ -1,4 +1,4 @@
-//! P4 增量重算：dirty facts/regions/events 与局部重建。
+//! 增量重算：dirty facts/regions/events 与局部重建。
 //! 增量结果与 rebuildAll 一致；重算与清 dirty 在同一事务中。
 
 const std = @import("std");
@@ -13,6 +13,7 @@ pub const DirtyEvent = struct { event_id: u64 };
 pub const AffectedSet = struct { event_ids: []u64, fact_ids: []u64, tag_ids: []u64 };
 pub const RecomputeReport = struct { facts: usize, tags: usize, edges: usize };
 
+/// 把事实标记为脏；reason 用于诊断，marked_at 是系统时间。
 pub fn markFactDirty(db: *Database, fact_id: u64, reason: DirtyReason, marked_at: i64) !void {
     try db.execDynamic(
         "INSERT INTO dirty_fact(fact_id, reason, marked_at) VALUES (?, ?, ?) " ++
@@ -21,6 +22,7 @@ pub fn markFactDirty(db: *Database, fact_id: u64, reason: DirtyReason, marked_at
     );
 }
 
+/// 把事件标记为脏，供增量闭包与重算使用。
 pub fn markEventDirty(db: *Database, event_id: u64, marked_at: i64) !void {
     try db.execDynamic(
         "INSERT INTO dirty_event(event_id, marked_at) VALUES (?, ?) ON CONFLICT(event_id) DO UPDATE SET marked_at=excluded.marked_at",
@@ -39,6 +41,7 @@ fn reasonText(reason: DirtyReason) []const u8 {
     };
 }
 
+/// 读取当前 dirty_fact/dirty_event/dirty_region 的受影响集合。
 pub fn affectedClosure(db: *Database, allocator: std.mem.Allocator) !AffectedSet {
     const facts = try idList(db, "SELECT fact_id AS id FROM dirty_fact ORDER BY fact_id", allocator);
     const events = try idList(db, "SELECT event_id AS id FROM dirty_event ORDER BY event_id", allocator);
@@ -46,6 +49,7 @@ pub fn affectedClosure(db: *Database, allocator: std.mem.Allocator) !AffectedSet
     return .{ .event_ids = events, .fact_ids = facts, .tag_ids = tags };
 }
 
+/// 在同一事务内重算脏标签密度/坐标并清空 dirty 表。
 pub fn recomputeDirty(db: *Database, allocator: std.mem.Allocator) !RecomputeReport {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -87,6 +91,7 @@ pub fn recomputeDirty(db: *Database, allocator: std.mem.Allocator) !RecomputeRep
     return report;
 }
 
+/// 从真值全量重建地形密度与区域，并清空 dirty 表。
 pub fn rebuildAll(db: *Database, allocator: std.mem.Allocator) !RecomputeReport {
     const width = try terrain.currentBucketWidth(db, allocator);
     const tag_count = try terrain.rebuildAll(db, width, allocator);
@@ -118,7 +123,7 @@ fn idList(db: *Database, sql: []const u8, allocator: std.mem.Allocator) ![]u64 {
     return ids;
 }
 
-test "recomputeDirty refreshes terrain density for dirty facts" {
+test "存储测试：recomputeDirty 为脏事实刷新地形密度" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -146,7 +151,7 @@ test "recomputeDirty refreshes terrain density for dirty facts" {
     try std.testing.expectEqual(fact_id, cell.fact_ids[0]);
 }
 
-test "affectedClosure and recomputeDirty drain in one transaction" {
+test "存储测试：affectedClosure 与 recomputeDirty 在同一事务中清空" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

@@ -1,4 +1,4 @@
-//! P5 二维事实地图：标签区域 × 时间桶，高程 = 当前事实密度。
+//! 二维事实地图：标签区域 × 时间桶，高程 = 当前事实密度。
 //! 密度和布局都是可重建派生数据；已有区域坐标持久固定，新增标签才分配坐标。
 
 const std = @import("std");
@@ -21,6 +21,7 @@ pub const Terrain = struct {
     peaks: []Peak,
 };
 
+/// 创建地形密度、区域与元数据表。
 pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE TABLE IF NOT EXISTS terrain_density (tag_id INTEGER NOT NULL, time_bucket INTEGER NOT NULL, elevation INTEGER NOT NULL, PRIMARY KEY (tag_id, time_bucket));", .{}, .{});
     try db.execDynamic("CREATE TABLE IF NOT EXISTS terrain_region (tag_id INTEGER PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL);", .{}, .{});
@@ -235,12 +236,14 @@ pub fn factsInCell(db: *Database, tag_id: u64, time_bucket: i64, allocator: std.
     return .{ .fact_ids = ids };
 }
 
+/// 释放 Terrain 的 regions/cells/peaks 三个切片。
 pub fn freeTerrain(allocator: std.mem.Allocator, terrain: Terrain) void {
     allocator.free(terrain.regions);
     allocator.free(terrain.cells);
     allocator.free(terrain.peaks);
 }
 
+/// 释放 CellFacts.fact_ids。
 pub fn freeCellFacts(allocator: std.mem.Allocator, cell: CellFacts) void {
     allocator.free(cell.fact_ids);
 }
@@ -299,7 +302,7 @@ fn uniqueSorted(values: []const u64, allocator: std.mem.Allocator) ![]u64 {
     return try allocator.realloc(out, n);
 }
 
-test "density counts current facts by valid_from bucket only" {
+test "存储测试：密度只按 valid_from 当前桶计数" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -312,7 +315,7 @@ test "density counts current facts by valid_from bucket only" {
     const tag = try truth.createTag(&db, .{ .label = "scene" });
     try truth.setFactTag(&db, f1, tag, .manual, 1);
     try truth.setFactTag(&db, f2, tag, .manual, 1);
-    _ = try truth.correctFact(&db, f1, .{ .subject = "A", .relation = "at", .object = "B", .valid_from = 5 }, 20); // 旧版本不入图
+    _ = try truth.correctFact(&db, f1, .{ .subject = "A", .relation = "at", .object = "B", .valid_from = 5 }, 20); // 历史版本不入图
     _ = try truth.retractFact(&db, f2, 30); // tombstone 不入图
 
     try updateDensity(&db, &.{tag}, 10);
@@ -331,7 +334,7 @@ test "density counts current facts by valid_from bucket only" {
     try std.testing.expectError(error.InvalidTimeWindow, queryTerrain(&db, .{ .window = .{ .from = 10, .to = 10 } }, allocator));
 }
 
-test "plateau peak compares the real right neighbour and rebuild clears stale regions" {
+test "存储测试：平台峰值比较真实右邻居，重建清理陈旧区域" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -369,7 +372,7 @@ test "plateau peak compares the real right neighbour and rebuild clears stale re
     try std.testing.expectEqual(@as(usize, 0), empty.regions.len);
 }
 
-test "queryTerrain is read-only and updateDensity assigns regions" {
+test "存储测试：queryTerrain 只读，updateDensity 分配区域" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -391,7 +394,7 @@ test "queryTerrain is read-only and updateDensity assigns regions" {
     try std.testing.expectEqual(tag, after.regions[0].tag_id);
 }
 
-test "regions stay stable and peaks use only adjacent existing buckets" {
+test "存储测试：区域稳定，峰值只比较相邻现存桶" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

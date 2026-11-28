@@ -64,6 +64,7 @@ const FlatEdge = struct {
 const NeighborRow = struct { id: u64, weight: f64 };
 const Seed = struct { id: u64, depth: u32, strength: f64 };
 
+/// 创建事实图相关表与索引。
 pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE TABLE IF NOT EXISTS fact_edges (edge_id INTEGER PRIMARY KEY, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, kind INTEGER NOT NULL, source INTEGER NOT NULL, UNIQUE(from_id, to_id, kind, source));", .{}, .{});
     try db.execDynamic("CREATE TABLE IF NOT EXISTS fact_edge_versions (version_id INTEGER PRIMARY KEY, edge_id INTEGER NOT NULL, weight REAL NOT NULL, valid_from INTEGER, valid_to INTEGER, tx_from INTEGER NOT NULL, tx_to INTEGER, retracted INTEGER NOT NULL DEFAULT 0);", .{}, .{});
@@ -73,6 +74,7 @@ pub fn migrate(db: *Database) !void {
     try db.execDynamic("CREATE UNIQUE INDEX IF NOT EXISTS idx_fact_edge_versions_current ON fact_edge_versions(edge_id) WHERE tx_to IS NULL;", .{}, .{});
 }
 
+/// 创建稳定边身份并追加首个版本；重复身份返回 Conflict。
 pub fn create(db: *Database, draft: NewEdge, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -92,6 +94,7 @@ fn createInTransaction(db: *Database, draft: NewEdge, recorded_at: i64) !u64 {
     return edge_id;
 }
 
+/// 按 scope 读取边当前版本；include_retracted 决定是否返回 tombstone。
 pub fn get(db: *Database, edge_id: u64, scope: truth.TemporalScope, include_retracted: bool, allocator: std.mem.Allocator) !?EdgeView {
     const row = try db.oneDynamicAlloc(struct { edge_id: u64, from_id: u64, to_id: u64, kind: u8, source: u8 }, allocator,
         "SELECT edge_id, from_id, to_id, kind, source FROM fact_edges WHERE edge_id=?", .{}, .{edge_id}) orelse return null;
@@ -105,6 +108,7 @@ pub fn get(db: *Database, edge_id: u64, scope: truth.TemporalScope, include_retr
     }, .version = version };
 }
 
+/// 按端点/类型/scope 列出边视图，limit 控制返回条数。
 pub fn list(db: *Database, query: Query, allocator: std.mem.Allocator) ![]EdgeView {
     const rows = try selectEdges(db, query, allocator);
     defer allocator.free(rows);
@@ -131,6 +135,7 @@ pub fn list(db: *Database, query: Query, allocator: std.mem.Allocator) ![]EdgeVi
     return views;
 }
 
+/// 追加新边版本并关闭旧 tx 区间，返回新 version_id。
 pub fn revise(db: *Database, edge_id: u64, patch: EdgePatch, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -155,6 +160,7 @@ fn reviseInTransaction(db: *Database, edge_id: u64, patch: EdgePatch, recorded_a
     return version_id;
 }
 
+/// 追加 tombstone 版本，边从当前视图隐藏。
 pub fn retract(db: *Database, edge_id: u64, recorded_at: i64) !u64 {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -174,6 +180,7 @@ fn retractInTransaction(db: *Database, edge_id: u64, recorded_at: i64) !u64 {
     return version_id;
 }
 
+/// 按稳定身份对账 auto 边：消失的撤回，重新出现的复活，manual 不动。
 pub fn reconcileAuto(db: *Database, fact_id: u64, drafts: []const NewEdge, recorded_at: i64) !void {
     var tx = try @import("sqlite.zig").Transaction.begin(db);
     defer tx.deinit();
@@ -197,6 +204,7 @@ pub fn reconcileAuto(db: *Database, fact_id: u64, drafts: []const NewEdge, recor
     try tx.commit();
 }
 
+/// 从种子沿有效边做有界 BFS，返回新发现事实、深度与路径强度。
 pub fn expand(db: *Database, query: ExpandQuery, allocator: std.mem.Allocator) !ExpandResult {
     if (query.max_nodes == 0) return error.InvalidArgument;
     var visited = std.AutoHashMap(u64, void).init(allocator);
@@ -325,6 +333,7 @@ fn identityMatches(db: *Database, edge_id: u64, draft: NewEdge) !bool {
     return row.from_id == draft.from_id and row.to_id == draft.to_id and row.kind == @intFromEnum(draft.kind) and row.source == @intFromEnum(draft.source);
 }
 
+/// 按 tx_from 返回边的完整版本历史。
 pub fn listVersions(db: *Database, edge_id: u64, allocator: std.mem.Allocator) ![]EdgeVersion {
     var stmt = try db.prepareDynamic("SELECT version_id, edge_id, weight, valid_from, valid_to, tx_from, tx_to, retracted FROM fact_edge_versions WHERE edge_id=? ORDER BY tx_from, version_id");
     defer stmt.deinit();
@@ -406,7 +415,7 @@ fn freeExpanded(allocator: std.mem.Allocator, expanded: []ExpandedFact) void {
     allocator.free(expanded);
 }
 
-test "fact graph CRUD and bounded temporal expansion" {
+test "存储测试：事实图 CRUD 与有界时间扩散" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -445,7 +454,7 @@ test "fact graph CRUD and bounded temporal expansion" {
     try std.testing.expectEqual(@as(usize, 0), gone.facts.len);
 }
 
-test "duplicate stable edge identity returns Conflict" {
+test "存储测试：重复稳定边身份返回 Conflict" {
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
     try truth.migrate(&db);
@@ -456,7 +465,7 @@ test "duplicate stable edge identity returns Conflict" {
     try std.testing.expectError(error.Conflict, create(&db, .{ .from_id = a, .to_id = b, .kind = .causes }, 3));
 }
 
-test "auto edge reconciliation does not nest transactions or overwrite manual edges" {
+test "存储测试：auto 边对账不嵌套事务且不覆盖 manual 边" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

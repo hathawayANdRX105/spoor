@@ -19,7 +19,7 @@ pub const Query = struct {
     graph_depth: u32 = 1,
     /// 向量检索用（空 = 不走向量臂）。
     query_embedding: ?[]align(1) const f32 = null,
-    /// 可选 temporal 臂；不设置时 P1–P5 检索行为不变。
+    /// 可选 temporal 臂；不设置时不启用 temporal 检索。
     temporal: ?spoor.store.temporal_adapter.TemporalQuery = null,
 };
 
@@ -226,7 +226,7 @@ pub fn hybridSearch(
     return .{ .chunk_ids = reordered[0..pos], .judge_degraded = false, .judge_used = true, .temporal_hits = temporal_hits };
 }
 
-test "hybridSearch lexical arm with no judge" {
+test "检索测试：hybridSearch 词法臂在无 judge 时工作" {
     const allocator = std.testing.allocator;
     var db = try @import("spoor").store.sqlite.openMemory();
     defer db.deinit();
@@ -247,7 +247,7 @@ test "hybridSearch lexical arm with no judge" {
     try std.testing.expect(!r.judge_used);
 }
 
-test "hybridSearch temporal arm: boost_only keeps others, hard_filter drops unqualified chunks" {
+test "检索测试：hybridSearch temporal 臂在 boost_only 保留其它结果、hard_filter 丢弃不合格 chunk" {
     const allocator = std.testing.allocator;
     var db = try @import("spoor").store.sqlite.openMemory();
     defer db.deinit();

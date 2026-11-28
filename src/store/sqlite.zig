@@ -1,5 +1,5 @@
 //! SQLite 连接入口。所有存储都走这一层。
-//! 底层绑定是本项目自带的 sqlite_c.zig（原 zig-sqlite 在 0.17 的 @cImport 被移除后替换）。
+//! 底层绑定使用本项目自带的 sqlite_c.zig。
 //!
 //! 本层只负责「打开 + 连接级设置 + 事务 helper」。schema 迁移散在各存储模块
 //! （truth/graph/vector/fts/timeseries 各自的 migrate）。
@@ -93,7 +93,7 @@ pub const Transaction = struct {
     }
 };
 
-test "openMemory creates an isolated empty database" {
+test "存储测试：openMemory 创建隔离空库" {
     var db = try openMemory();
     defer db.deinit();
     // 空库：documents 表尚不存在，查询应失败（证明库是空的、独立的）
@@ -106,7 +106,7 @@ test "openMemory creates an isolated empty database" {
     try std.testing.expectError(error.SqliteError, other.execDynamic("SELECT count(*) FROM t", .{}, .{}));
 }
 
-test "transaction commit persists changes" {
+test "存储测试：事务提交持久化变更" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -125,7 +125,7 @@ test "transaction commit persists changes" {
     try std.testing.expectEqual(@as(u64, 2), row.?.n);
 }
 
-test "transaction rollback discards changes" {
+test "存储测试：事务回滚丢弃变更" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -143,7 +143,7 @@ test "transaction rollback discards changes" {
     try std.testing.expectEqual(@as(u64, 0), row.?.n);
 }
 
-test "transaction deinit auto-rollbacks uncommitted work" {
+test "存储测试：事务 deinit 自动回滚未提交工作" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -161,7 +161,7 @@ test "transaction deinit auto-rollbacks uncommitted work" {
     try std.testing.expectEqual(@as(u64, 0), row.?.n);
 }
 
-test "busy_timeout pragma is applied on connect" {
+test "存储测试：连接时应用 busy_timeout" {
     var db = try openMemory();
     defer db.deinit();
 
@@ -171,7 +171,7 @@ test "busy_timeout pragma is applied on connect" {
     try std.testing.expectEqual(@as(i64, 5000), row.?.timeout);
 }
 
-test "rollback is idempotent after done" {
+test "存储测试：done 后回滚幂等" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -189,7 +189,7 @@ test "rollback is idempotent after done" {
     try std.testing.expectEqual(@as(u64, 0), row.?.n);
 }
 
-test "commit after rollback is a no-op" {
+test "存储测试：回滚后提交为空操作" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -207,7 +207,7 @@ test "commit after rollback is a no-op" {
     try std.testing.expectEqual(@as(u64, 0), row.?.n);
 }
 
-test "nested begin fails loudly instead of corrupting state" {
+test "存储测试：嵌套 begin 明确失败且不破坏状态" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER)", .{}, .{});
@@ -227,7 +227,7 @@ test "nested begin fails loudly instead of corrupting state" {
     try std.testing.expectEqual(@as(u64, 1), row.?.n);
 }
 
-test "failed statement inside transaction rolls back the whole batch" {
+test "存储测试：事务内语句失败回滚整批" {
     var db = try openMemory();
     defer db.deinit();
     try db.execDynamic("CREATE TABLE t (x INTEGER NOT NULL)", .{}, .{});

@@ -97,7 +97,7 @@ fn websearchTool(ctx: Ctx, query: []const u8) !CallResult {
     return .{ .text = try w.toOwnedSlice() };
 }
 
-test "toolset find and call recall" {
+test "工具测试：查找并调用 recall" {
     const allocator = std.testing.allocator;
     var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();
@@ -118,7 +118,7 @@ test "toolset find and call recall" {
     try std.testing.expect(std.mem.indexOf(u8, res.text, "transformer") != null);
 }
 
-test "toolset call unknown returns ToolNotFound" {
+test "工具测试：调用未知工具返回 ToolNotFound" {
     const allocator = std.testing.allocator;
     var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();

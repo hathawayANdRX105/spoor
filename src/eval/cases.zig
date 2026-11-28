@@ -111,7 +111,7 @@ fn runCase(allocator: std.mem.Allocator, case: Case) !Outcome {
 
 const dummy_io: std.Io = undefined;
 
-test "eval cases pass" {
+test "评测测试：评测用例通过" {
     const allocator = std.testing.allocator;
     const outcomes = try runAll(allocator);
     defer {

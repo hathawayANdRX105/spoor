@@ -69,7 +69,7 @@ fn run(init: std.process.Init) !void {
         if (std.mem.eql(u8, args[2], "temporal")) return runTemporal(&db, args[3], command_args, allocator, init.io);
     }
 
-    // 兼容旧形式：`spoor <db> <问题>` 仍然走 ask 路径。
+    // 兼容 `spoor <db> <问题>` 形式，仍然走 ask 路径。
     var db = try spoor.store.openDatabase(allocator, path);
     defer db.deinit();
     try ask(&db, args[2], init);
@@ -917,17 +917,68 @@ fn emitJson(io: std.Io, allocator: std.mem.Allocator, value: anytype) !void {
 
 fn reportError(io: std.Io, err: anyerror) !void {
     var writer = std.Io.File.stderr().writerStreaming(io, &.{});
-    if (err == error.ValueOutOfRange) {
-        try writer.interface.writeAll("spoor: 参数超出 i64 范围\n");
-        try writer.interface.flush();
-        return;
-    }
-    if (err == error.AutoUntagUnavailable) {
-        try writer.interface.writeAll("spoor: auto tags cannot be removed through the available truth service API\n");
-    } else {
-        try writer.interface.print("spoor: {s}\n", .{@errorName(err)});
-    }
+    try writer.interface.print("spoor: {s}（{s}）\n", .{ errorText(err), @errorName(err) });
     try writer.interface.flush();
+}
+
+/// 用户可读的中文错误描述；错误码仍保留英文，便于脚本和测试断言。
+fn errorText(err: anyerror) []const u8 {
+    return switch (err) {
+        error.ValueOutOfRange => "数值过大，超出支持范围",
+        error.OutOfMemory => "内存不足",
+        error.SqliteError => "SQLite 操作失败",
+        error.Corrupt => "数据损坏",
+        error.FactNotFound => "事实不存在",
+        error.FactVersionNotFound => "事实版本不存在",
+        error.FactRetracted => "事实已被撤回",
+        error.EventNotFound => "事件不存在",
+        error.EventRetracted => "事件已被撤回",
+        error.EventVersionNotFound => "事件版本不存在",
+        error.NotCurrentVersion => "不是当前事件版本",
+        error.TagNotFound => "标签不存在",
+        error.TagInUse => "标签仍被引用，不能删除",
+        error.EdgeNotFound => "边不存在",
+        error.EdgeRetracted => "边已被撤回",
+        error.SourceKeyNotFound => "来源键不存在",
+        error.SourceKeyConflict => "来源键已映射到其它事实",
+        error.Conflict => "相同稳定身份已存在",
+        error.NonMonotonicSystemTime => "系统时间必须单调递增",
+        error.InvalidTimeRange => "时间区间无效",
+        error.InvalidTimeWindow => "时间窗无效，要求 from < to",
+        error.InvalidBucketWidth => "桶宽必须大于 0",
+        error.BucketWidthMismatch => "桶宽与现有地形不一致",
+        error.InvalidWeight => "权重无效",
+        error.InvalidConfidence => "置信度无效",
+        error.InvalidArguments => "参数无效",
+        error.InvalidEdgeKind => "边类型无效",
+        error.InvalidEdgeSource => "边来源无效",
+        error.InvalidTagSource => "标签来源无效",
+        error.InvalidDirtyReason => "dirty 原因无效",
+        error.NoChangesSpecified => "未指定任何修改",
+        error.UnknownVerb => "未知命令",
+        error.UnknownOption => "未知选项",
+        error.AutoUntagUnavailable => "auto 标签不能通过该命令移除",
+        error.MissingDbPath => "缺少数据库路径",
+        error.MissingQuestion => "缺少问题",
+        error.MissingVerb => "缺少命令",
+        error.MissingArgument => "缺少参数",
+        error.MissingOptionValue => "选项缺少值",
+        error.MissingSubject => "缺少 --subject",
+        error.MissingRelation => "缺少 --relation",
+        error.MissingObject => "缺少 --object",
+        error.MissingLabel => "缺少 --label",
+        error.MissingContent => "缺少 --content",
+        error.MissingKind => "缺少 --kind",
+        error.MissingFrom => "缺少 --from",
+        error.MissingTo => "缺少 --to",
+        error.MissingSeed => "缺少 --seed",
+        error.MissingTag => "缺少 --tag",
+        error.MissingSourceKey => "缺少 --source-key",
+        error.MissingValidFrom => "缺少 --valid-from",
+        error.MissingValidTo => "缺少 --valid-to",
+        error.MissingTimeWindow => "缺少时间窗",
+        else => "操作失败",
+    };
 }
 
 fn freeEventVersion(allocator: std.mem.Allocator, version: *truth.EventVersion) void {
@@ -1035,7 +1086,7 @@ fn hasText(text: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, text, needle) != null;
 }
 
-test "CLI 黄金测试：帮助、空库与旧版问答入口" {
+test "CLI 测试：帮助、空库打开、seed 与单参数问答兼容" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1070,7 +1121,7 @@ test "CLI 黄金测试：帮助、空库与旧版问答入口" {
     try std.testing.expect(hasText(explicit_ask.stdout, "调查报告"));
 }
 
-test "CLI 黄金测试：增删改查的 JSON 输出" {
+test "CLI 测试：事实与标签的创建、关联、修订、查询和解除关联 JSON" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1118,7 +1169,7 @@ test "CLI 黄金测试：增删改查的 JSON 输出" {
     try std.testing.expect(hasText(untagged_again.stdout, "\"removed\":false"));
 }
 
-test "CLI 黄金测试：错误码与边界参数" {
+test "CLI 测试：超大参数、空标签、倒序窗口与撤回后修订的错误码" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1128,7 +1179,7 @@ test "CLI 黄金测试：错误码与边界参数" {
     var big_id = try runCli(allocator, db, &.{ "fact", "show", "18446744073709551615" });
     defer big_id.deinit(allocator);
     try expectCode(big_id, 1);
-    try std.testing.expect(hasText(big_id.stderr, "参数超出 i64 范围"));
+    try std.testing.expect(hasText(big_id.stderr, "数值过大，超出支持范围（ValueOutOfRange）"));
 
     var big_delta = try runCli(allocator, db, &.{ "terrain", "query", "--from", "0", "--to", "10", "--delta", "4294967296" });
     defer big_delta.deinit(allocator);
@@ -1156,7 +1207,7 @@ test "CLI 黄金测试：错误码与边界参数" {
     try std.testing.expect(hasText(revise_dead.stderr, "FactRetracted"));
 }
 
-test "CLI 黄金测试：事件来源映射与叙事查询" {
+test "CLI 测试：事件来源映射与叙事事实查询" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

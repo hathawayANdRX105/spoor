@@ -1,6 +1,5 @@
 //! web_search：纯 HTTP + SearXNG JSON API（可配置 URL，默认本地 8888）。
-//! 自带 connect/read 超时（Select race + receiveTimeout），不依赖 std.http.Client
-//! （其 connect timeout 在 0.17 仍是 TODO，会挂起）。
+//! 自带 connect/read 超时（Select race + receiveTimeout），不依赖 std.http.Client。
 
 const std = @import("std");
 const Io = std.Io;
@@ -13,7 +12,7 @@ pub const Result = struct {
     snippet: []const u8,
 };
 
-pub const Error = error{ WriteFailed, 
+pub const Error = error{ WriteFailed,
     Timeout,
     ConnectFailed,
     HttpProtocolError,
@@ -86,7 +85,7 @@ fn fetch(
 ) Error![]u8 {
     const host = net.HostName.init(base.host) catch return Error.HttpProtocolError;
 
-    // 1) connect：与 sleep race 实现超时（0.17 的 ConnectOptions.timeout 是 TODO）
+    // 1) connect：与 sleep race 实现超时。
     const ConnectRace = union(enum) {
         connected: Error!net.Stream,
         timeout: void,

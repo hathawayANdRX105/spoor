@@ -1,6 +1,4 @@
-//! 极简 SQLite 绑定：extern 声明 + 我们需要的 API 子集。
-//! 替代 zig-sqlite（其 @cImport 在 Zig 0.17 被移除，库未适配）。
-//! 接口与原 zig-sqlite 用法保持一致（execDynamic/oneDynamicAlloc/prepareDynamic）。
+//! 极简 SQLite 绑定：extern 声明 + 本项目需要的 API 子集。
 
 const std = @import("std");
 
@@ -140,7 +138,7 @@ pub const Db = struct {
         return Statement.prepare(self, sql);
     }
 
-    /// prepare + 逐行收集（等价原 zig-sqlite 的 all 用法）。
+    /// prepare + 逐行收集全部结果。
     pub fn allDynamicAlloc(self: *Db, comptime T: type, allocator: std.mem.Allocator, sql: []const u8, options: anytype, values: anytype) Error![]T {
         _ = options;
         var stmt = try Statement.prepare(self, sql);
@@ -354,7 +352,7 @@ fn freeRow(comptime T: type, allocator: std.mem.Allocator, row: *T) void {
     }
 }
 
-test "blob binding roundtrip rejects unsigned values beyond i64" {
+test "存储测试：blob 绑定往返并拒绝超出 i64 的无符号值" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();
@@ -371,7 +369,7 @@ test "blob binding roundtrip rejects unsigned values beyond i64" {
     try std.testing.expectError(error.ValueOutOfRange, db.execDynamic("SELECT ?", .{}, .{@as(u64, std.math.maxInt(u64))}));
 }
 
-test "optional sqlite values bind and decode null distinctly" {
+test "存储测试：可选 SQLite 值能区分 NULL 与非 NULL" {
     const allocator = std.testing.allocator;
     var db = try @import("sqlite.zig").openMemory();
     defer db.deinit();

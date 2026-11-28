@@ -7,7 +7,7 @@
 //!
 //! 为什么要有这一层：retrieve 层只依赖这里的接口签名，不依赖具体后端。
 //! 将来换实现（ANN / 独立图库 / 内存索引）只需新增一个实现文件并改注入点，
-//! retrieve 与 harness 零改动。当前实现走 SQLite（真值层的派生索引，可重建）。
+//! retrieve 与 harness 零改动。默认走 SQLite 派生索引（可重建）。
 
 const std = @import("std");
 

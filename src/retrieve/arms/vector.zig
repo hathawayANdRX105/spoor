@@ -13,7 +13,7 @@ pub fn search(vector_index: spoor.store.index.VectorIndex, query: []align(1) con
     return ids;
 }
 
-test "vector arm maps index hits to chunk ids" {
+test "检索测试：向量臂把索引命中映射为 chunk id" {
     const allocator = std.testing.allocator;
     var db = try spoor.store.sqlite.openMemory();
     defer db.deinit();
