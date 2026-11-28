@@ -12,6 +12,17 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v5
 
+      # 缓存 Zig 本地/全局构建缓存；首次冷跑，后续命中可跳过大部分编译。
+      - name: 缓存 Zig 构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            .zig-cache
+            ~/.cache/zig
+          key: ${{ runner.os }}-zig-0.17.1-${{ hashFiles('build.zig', 'build.zig.zon', 'src/**/*.zig', 'vendor/*.c', 'vendor/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-zig-0.17.1-
+
       # Zig 0.17.1 的官方 release 资产在 setup-zig 镜像中缺失，改用 PyPI 的 ziglang 轮子。
       - name: 安装 Python
         uses: actions/setup-python@v5
