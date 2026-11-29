@@ -28,7 +28,7 @@ jobs:
 
       # 缓存 Zig 本地/全局构建缓存；首次冷跑，后续命中可跳过大部分编译。
       - name: 缓存 Zig 构建产物
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .zig-cache
@@ -39,7 +39,7 @@ jobs:
 
       # Zig 0.17.1 的官方 release 资产在 setup-zig 镜像中缺失，改用 PyPI 的 ziglang 轮子。
       - name: 安装 Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
