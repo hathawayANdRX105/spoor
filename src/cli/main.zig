@@ -15,6 +15,8 @@ pub fn main(init: std.process.Init) void {
     };
 }
 
+const default_db_path = ".spoor/spoor.db";
+
 fn run(init: std.process.Init) !void {
     const allocator = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -24,12 +26,45 @@ fn run(init: std.process.Init) !void {
         return;
     }
 
+    // 显式帮助/版本入口；避免把 --help 当成数据库路径。
+    if (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h") or std.mem.eql(u8, args[1], "help")) {
+        try printHelp(init.io);
+        return;
+    }
+    if (std.mem.eql(u8, args[1], "--version")) {
+        var buffer: [256]u8 = undefined;
+        var writer = std.Io.File.stdout().writer(init.io, &buffer);
+        try writer.interface.print("spoor {s}\n", .{spoor.version});
+        try writer.interface.flush();
+        return;
+    }
+
+    // 项目优先：不带 db 路径时使用当前目录下的 .spoor/spoor.db。
     if (std.mem.eql(u8, args[1], "seed")) {
-        if (args.len < 3) return error.MissingDbPath;
-        var db = try spoor.store.openDatabase(allocator, args[2]);
+        var db = if (args.len >= 3)
+            try spoor.store.openDatabase(allocator, args[2])
+        else
+            try openDefaultDatabase(allocator, init.io);
         defer db.deinit();
         try seed(&db, init.io);
         return;
+    }
+
+    if (std.mem.eql(u8, args[1], "ask")) {
+        if (args.len < 3) return error.MissingQuestion;
+        const question = try std.mem.join(allocator, " ", args[2..]);
+        defer allocator.free(question);
+        var db = try openDefaultDatabase(allocator, init.io);
+        defer db.deinit();
+        try ask(&db, question, init);
+        return;
+    }
+
+    if (isResource(args[1])) {
+        if (args.len < 3) return error.MissingVerb;
+        var db = try openDefaultDatabase(allocator, init.io);
+        defer db.deinit();
+        return runResource(&db, args[1], args[2], args[3..], allocator, init.io);
     }
 
     if (args.len < 3) {
@@ -57,22 +92,38 @@ fn run(init: std.process.Init) !void {
         if (args.len < 4) return error.MissingVerb;
         var db = try spoor.store.openDatabase(allocator, path);
         defer db.deinit();
-        const command_args = args[4..];
-        if (std.mem.eql(u8, args[2], "event")) return runEvent(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "fact")) return runFact(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "tag")) return runTag(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "edge")) return runEdge(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "multi")) return runMulti(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "incremental")) return runIncremental(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "terrain")) return runTerrain(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "novel")) return runNovel(&db, args[3], command_args, allocator, init.io);
-        if (std.mem.eql(u8, args[2], "temporal")) return runTemporal(&db, args[3], command_args, allocator, init.io);
+        return runResource(&db, args[2], args[3], args[4..], allocator, init.io);
     }
 
     // 兼容 `spoor <db> <问题>` 形式，仍然走 ask 路径。
     var db = try spoor.store.openDatabase(allocator, path);
     defer db.deinit();
     try ask(&db, args[2], init);
+}
+
+fn openDefaultDatabase(allocator: std.mem.Allocator, io: std.Io) !spoor.store.Database {
+    try std.Io.Dir.cwd().createDirPath(io, ".spoor");
+    return try spoor.store.openDatabase(allocator, default_db_path);
+}
+
+fn runResource(
+    db: *spoor.store.Database,
+    resource: []const u8,
+    verb: []const u8,
+    args: []const []const u8,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+) !void {
+    if (std.mem.eql(u8, resource, "event")) return runEvent(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "fact")) return runFact(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "tag")) return runTag(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "edge")) return runEdge(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "multi")) return runMulti(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "incremental")) return runIncremental(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "terrain")) return runTerrain(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "novel")) return runNovel(db, verb, args, allocator, io);
+    if (std.mem.eql(u8, resource, "temporal")) return runTemporal(db, verb, args, allocator, io);
+    return error.UnknownVerb;
 }
 
 fn ask(db: *spoor.store.Database, question: []const u8, init: std.process.Init) !void {
@@ -1009,15 +1060,17 @@ fn printHelp(io: std.Io) !void {
     try writer.interface.print(
         \\spoor v{s} — 简化 RAG + 调查任务 harness
         \\用法：
-        \\  spoor <db路径> [问题]          打开库并对问题跑一轮调查
-        \\  spoor <db路径> ask <问题>       显式问答入口
-        \\  spoor <db路径> <event|fact|tag|edge|multi|incremental|terrain|novel|temporal> <命令> ...
-        \\  spoor <db路径> multi query --tag ID [--tag ID ...] [选项]
-        \\  spoor <db路径> incremental <dirty|recompute|rebuild|mark-fact|mark-event>
-        \\  spoor <db路径> terrain <refresh|update|query|cell> ...
-        \\  spoor <db路径> novel <narrative|knowledge|faction|exclusive|conflicts> ...
-        \\  spoor <db路径> temporal <link|unlink|search|filter> ...
-        \\  spoor seed <db路径>             写入演示数据
+        \\  （省略 db 路径时使用项目内 .spoor/spoor.db）
+        \\  spoor [db路径] [问题]          打开库并对问题跑一轮调查
+        \\  spoor [db路径] ask <问题>       显式问答入口
+        \\  spoor [db路径] <event|fact|tag|edge|multi|incremental|terrain|novel|temporal> <命令> ...
+        \\  spoor multi query --tag ID [--tag ID ...] [选项]
+        \\  spoor incremental <dirty|recompute|rebuild|mark-fact|mark-event>
+        \\  spoor terrain <refresh|update|query|cell> ...
+        \\  spoor novel <narrative|knowledge|faction|exclusive|conflicts> ...
+        \\  spoor temporal <link|unlink|search|filter> ...
+        \\  spoor seed [db路径]             写入演示数据
+        \\\
         \\
     , .{spoor.version});
     try writer.interface.flush();
@@ -1097,6 +1150,16 @@ test "CLI 测试：帮助、空库打开、seed 与单参数问答兼容" {
     defer help.deinit(allocator);
     try expectCode(help, 0);
     try std.testing.expect(hasText(help.stdout, "用法："));
+
+    var help_flag = try runCli(allocator, "", &.{"--help"});
+    defer help_flag.deinit(allocator);
+    try expectCode(help_flag, 0);
+    try std.testing.expect(hasText(help_flag.stdout, "用法："));
+
+    var version = try runCli(allocator, "", &.{"--version"});
+    defer version.deinit(allocator);
+    try expectCode(version, 0);
+    try std.testing.expect(hasText(version.stdout, "spoor "));
 
     var opened = try runCli(allocator, db, &.{});
     defer opened.deinit(allocator);
